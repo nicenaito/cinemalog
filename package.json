@@ -2,31 +2,42 @@
   "name": "cinemalog",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
-    "dev": "next dev --turbopack",
-    "build": "next build",
-    "start": "next start",
-    "lint": "next lint"
+    "dev": "XDG_CONFIG_HOME=.wrangler wrangler dev",
+    "build:client": "vite build",
+    "build": "npm run build:client && XDG_CONFIG_HOME=.wrangler wrangler deploy --dry-run --outdir dist/worker",
+    "deploy": "npm run build && XDG_CONFIG_HOME=.wrangler wrangler deploy",
+    "db:generate": "drizzle-kit generate",
+    "db:migrate:local": "XDG_CONFIG_HOME=.wrangler wrangler d1 migrations apply cinemalog --local",
+    "db:migrate:remote": "XDG_CONFIG_HOME=.wrangler wrangler d1 migrations apply cinemalog --remote",
+    "test": "npm run build:client && XDG_CONFIG_HOME=.wrangler vitest",
+    "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@supabase/auth-helpers-nextjs": "^0.10.0",
-    "@supabase/auth-ui-react": "^0.4.7",
-    "@supabase/auth-ui-shared": "^0.1.8",
-    "@supabase/ssr": "^0.6.1",
-    "@supabase/supabase-js": "^2.50.2",
-    "next": "15.3.4",
+    "@better-auth/cli": "^1.3.0",
+    "@tanstack/react-query": "^5.83.0",
+    "@vitejs/plugin-react": "^4.6.0",
+    "better-auth": "^1.3.0",
+    "drizzle-orm": "^0.45.2",
+    "hono": "^4.8.0",
+    "lucide-react": "^0.468.0",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "zod": "^3.25.0"
   },
   "devDependencies": {
-    "@eslint/eslintrc": "^3",
-    "@tailwindcss/postcss": "^4",
-    "@types/node": "^20",
-    "@types/react": "^19",
-    "@types/react-dom": "^19",
-    "eslint": "^9",
-    "eslint-config-next": "15.3.4",
-    "tailwindcss": "^4",
-    "typescript": "^5"
+    "@cloudflare/vitest-pool-workers": "^0.8.0",
+    "@cloudflare/workers-types": "^4.20260601.0",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
+    "autoprefixer": "^10.4.20",
+    "drizzle-kit": "^0.31.5",
+    "postcss": "^8.4.49",
+    "tailwindcss": "^3.4.17",
+    "typescript": "^5.8.0",
+    "vite": "^6.0.0",
+    "vitest": "^3.2.0",
+    "wrangler": "^4.22.0"
   }
 }
