@@ -1,0 +1,45 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "cinemalog",
+  "main": "src/server/index.ts",
+  "compatibility_date": "2026-11-09",
+  "workers_dev": true,
+  "preview_urls": true,
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": {
+    "not_found_handling": "single-page-application",
+    // API リクエストを SPA の index.html に横取りされないよう、/api/* は常に Worker へ
+    "run_worker_first": ["/api/*"]
+  },
+  "observability": {
+    "enabled": true
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "cinemalog",
+      // `wrangler d1 create cinemalog` で作成した ID に置き換える
+      "database_id": "00000000-0000-0000-0000-000000000000",
+      "migrations_dir": "migrations"
+    }
+  ],
+  "ratelimits": [
+    {
+      // パスキー登録・ログイン(IP 単位)
+      "name": "AUTH_RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": { "limit": 10, "period": 60 }
+    },
+    {
+      // 投稿・リアクション・映画情報取得(ユーザー単位)
+      "name": "WRITE_RATE_LIMITER",
+      "namespace_id": "1002",
+      "simple": { "limit": 30, "period": 60 }
+    }
+  ],
+  "vars": {
+    // 映画情報(OGP)キャッシュの有効期間(秒)。既定 7 日
+    "MOVIE_CACHE_TTL_SECONDS": "604800"
+    // REGISTRATION_CODE は wrangler secret (本番) / .dev.vars (ローカル) で設定する
+  }
+}

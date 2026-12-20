@@ -1,130 +1,135 @@
-import { and, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { Hono } from "hono";
-import { createCheckinSchema, timelineQuerySchema } from "../../../shared/schemas";
-import { checkins, comments, movies, notificationOutbox, reactions, users } from "../db/schema";
+import { z } from "zod";
+import { checkinInputSchema, checkinUpdateSchema, emojiSchema, reactionInputSchema } from "../../shared/schemas";
+import { createDb } from "../db";
+import { checkins, reactions } from "../db/schema";
 import type { Env } from "../env";
-import { assertGroupMember } from "../lib/authz";
-import { parseJson, parseQuery } from "../lib/http";
+import { decodeCursor } from "../lib/cursor";
+import { jstDateString } from "../lib/date";
+import { badRequest, forbidden, notFound, parseJson, parseWith } from "../lib/http";
 import { getOrFetchMovie } from "../lib/ogp";
-import { enforceRateLimit } from "../lib/ratelimit";
-import type { AppDb } from "../types";
+import { enforceRateLimit } from "../lib/rate-limit";
+import { getCheckin, listCheckins, summarizeReactions } from "../services/checkins";
 
-type Variables = { userId: string; db: AppDb };
+const listQuery = z.object({
+  cursor: z.string().max(400).optional(),
+  limit: z.coerce.number().int().min(1).max(50).default(20),
+  userId: z.string().min(1).max(100).optional(),
+});
 
-export const checkinsRoute = new Hono<{ Bindings: Env; Variables: Variables }>()
-  .get("/", async (c) => {
-    const db = c.get("db");
-    const userId = c.get("userId");
-    const { groupId, cursor, limit } = parseQuery(
-      { groupId: c.req.query("groupId"), cursor: c.req.query("cursor"), limit: c.req.query("limit") },
-      timelineQuerySchema
-    );
-    await assertGroupMember(db, userId, groupId);
+/** 鑑賞日は 1900-01-01 から今日(JST)まで。 */
+function assertWatchedOn(watchedOn: string) {
+  if (watchedOn < "1900-01-01" || watchedOn > jstDateString(new Date())) {
+    throw badRequest("鑑賞日は今日以前の日付を指定してください");
+  }
+}
 
-    // カーソルは "createdAtMs_id"。createdAt が同時刻の行を取りこぼさないよう id でタイブレーク
-    const cursorCondition = (() => {
-      if (!cursor) return undefined;
-      const [ms, id] = cursor.split("_");
-      const createdAt = new Date(Number(ms));
-      return or(
-        lt(checkins.createdAt, createdAt),
-        and(eq(checkins.createdAt, createdAt), lt(checkins.id, id))
-      );
-    })();
+export const checkinRoutes = new Hono<Env>();
 
-    const rows = await db
-      .select({
-        id: checkins.id,
-        theaterName: checkins.theaterName,
-        rating: checkins.rating,
-        reviewText: checkins.reviewText,
-        watchedAt: checkins.watchedAt,
-        createdAt: checkins.createdAt,
-        userId: checkins.userId,
-        userName: users.name,
-        userImage: users.image,
-        movie: {
-          id: movies.id,
-          title: movies.title,
-          url: movies.url,
-          imageUrl: movies.imageUrl,
-          description: movies.description
-        },
-        commentCount: sql<number>`count(distinct ${comments.id})`
-      })
-      .from(checkins)
-      .innerJoin(users, eq(users.id, checkins.userId))
-      .innerJoin(movies, eq(movies.id, checkins.movieId))
-      .leftJoin(comments, eq(comments.checkinId, checkins.id))
-      .where(cursorCondition ? and(eq(checkins.groupId, groupId), cursorCondition) : eq(checkins.groupId, groupId))
-      .groupBy(checkins.id)
-      .orderBy(desc(checkins.createdAt), desc(checkins.id))
-      .limit(limit + 1)
-      .all();
-
-    const hasNext = rows.length > limit;
-    const page = hasNext ? rows.slice(0, limit) : rows;
-
-    // リアクションはページ内チェックイン分を1クエリで取得し、絵文字別に集計する
-    const reactionsByCheckin = new Map<string, { emoji: string; count: number; mine: boolean }[]>();
-    if (page.length > 0) {
-      const reactionRows = await db
-        .select({ checkinId: reactions.checkinId, emoji: reactions.emoji, userId: reactions.userId })
-        .from(reactions)
-        .where(inArray(reactions.checkinId, page.map((row) => row.id)))
-        .all();
-      for (const row of reactionRows) {
-        const list = reactionsByCheckin.get(row.checkinId) ?? [];
-        const entry = list.find((item) => item.emoji === row.emoji);
-        if (entry) {
-          entry.count += 1;
-          entry.mine ||= row.userId === userId;
-        } else {
-          list.push({ emoji: row.emoji, count: 1, mine: row.userId === userId });
-        }
-        reactionsByCheckin.set(row.checkinId, list);
-      }
-    }
-
-    const items = page.map((row) => ({ ...row, reactions: reactionsByCheckin.get(row.id) ?? [] }));
-    const last = items.at(-1);
-    return c.json({
-      items,
-      nextCursor: hasNext && last ? `${last.createdAt.getTime()}_${last.id}` : null
-    });
-  })
-  .post("/", async (c) => {
-    const db = c.get("db");
-    const userId = c.get("userId");
-    await enforceRateLimit(c.env.RATE_LIMITER, "checkin", userId);
-    const input = await parseJson(c.req.raw, createCheckinSchema);
-    await assertGroupMember(db, userId, input.groupId);
-
-    const movie = await getOrFetchMovie(db, input.movieUrl, Number(c.env.MOVIE_CACHE_TTL_SECONDS || 604800));
-    const checkinId = crypto.randomUUID();
-    const outboxId = crypto.randomUUID();
-
-    // チェックイン本体と通知outboxを原子的に登録（片方だけ残る状態を防ぐ）
-    await db.batch([
-      db.insert(checkins).values({
-        id: checkinId,
-        userId,
-        groupId: input.groupId,
-        theaterName: input.theaterName,
-        movieId: movie.id,
-        rating: input.rating ?? null,
-        reviewText: input.reviewText,
-        watchedAt: input.watchedAt ? new Date(input.watchedAt) : null
-      }),
-      db.insert(notificationOutbox).values({ id: outboxId, checkinId, groupId: input.groupId })
-    ]);
-
-    // 通知はDB登録と分離: エンキュー失敗でもチェックインは成功扱い（outboxがpendingで残り追跡可能）
-    try {
-      await c.env.NOTIFICATION_QUEUE.send({ outboxId, checkinId, groupId: input.groupId });
-    } catch (error) {
-      console.error(JSON.stringify({ level: "error", event: "queue_send_failed", outboxId, error: error instanceof Error ? error.message : String(error) }));
-    }
-
-    return c.json({ id: checkinId }, 201);
+checkinRoutes.get("/checkins", async (c) => {
+  const query = parseWith(listQuery, c.req.query());
+  const cursor = query.cursor ? decodeCursor(query.cursor) : null;
+  if (query.cursor && !cursor) throw badRequest("cursor が正しくありません");
+  const page = await listCheckins(createDb(c.env.DB), {
+    viewerId: c.get("user").id,
+    cursor,
+    limit: query.limit,
+    userId: query.userId,
   });
+  return c.json(page);
+});
+
+checkinRoutes.post("/checkins", async (c) => {
+  const user = c.get("user");
+  await enforceRateLimit(c.env.WRITE_RATE_LIMITER, `write:${user.id}`);
+  const input = await parseJson(c, checkinInputSchema);
+  assertWatchedOn(input.watchedOn);
+
+  const db = createDb(c.env.DB);
+  const movie = await getOrFetchMovie(db, input.movieUrl, c.env.MOVIE_CACHE_TTL_SECONDS);
+  const id = crypto.randomUUID();
+  const now = new Date();
+  await db.insert(checkins).values({
+    id,
+    userId: user.id,
+    movieId: movie.id,
+    theaterName: input.theaterName,
+    rating: input.rating,
+    review: input.review,
+    watchedOn: input.watchedOn,
+    createdAt: now,
+    updatedAt: now,
+  });
+  console.log(JSON.stringify({ event: "checkin_created", checkinId: id, userId: user.id }));
+  return c.json(await getCheckin(db, id, user.id), 201);
+});
+
+checkinRoutes.get("/checkins/:id", async (c) => {
+  const checkin = await getCheckin(createDb(c.env.DB), c.req.param("id"), c.get("user").id);
+  if (!checkin) throw notFound("チェックインが見つかりません");
+  return c.json(checkin);
+});
+
+async function assertOwner(db: ReturnType<typeof createDb>, checkinId: string, userId: string) {
+  const [row] = await db.select({ userId: checkins.userId }).from(checkins).where(eq(checkins.id, checkinId)).limit(1);
+  if (!row) throw notFound("チェックインが見つかりません");
+  if (row.userId !== userId) throw forbidden("自分のチェックインだけ変更できます");
+}
+
+checkinRoutes.patch("/checkins/:id", async (c) => {
+  const user = c.get("user");
+  await enforceRateLimit(c.env.WRITE_RATE_LIMITER, `write:${user.id}`);
+  const input = await parseJson(c, checkinUpdateSchema);
+  assertWatchedOn(input.watchedOn);
+  const db = createDb(c.env.DB);
+  const id = c.req.param("id");
+  await assertOwner(db, id, user.id);
+  await db
+    .update(checkins)
+    .set({ ...input, updatedAt: new Date() })
+    .where(and(eq(checkins.id, id), eq(checkins.userId, user.id)));
+  return c.json(await getCheckin(db, id, user.id));
+});
+
+checkinRoutes.delete("/checkins/:id", async (c) => {
+  const user = c.get("user");
+  const db = createDb(c.env.DB);
+  const id = c.req.param("id");
+  await assertOwner(db, id, user.id);
+  await db.delete(checkins).where(and(eq(checkins.id, id), eq(checkins.userId, user.id)));
+  return c.body(null, 204);
+});
+
+async function assertCheckinExists(db: ReturnType<typeof createDb>, checkinId: string) {
+  const [row] = await db.select({ id: checkins.id }).from(checkins).where(eq(checkins.id, checkinId)).limit(1);
+  if (!row) throw notFound("チェックインが見つかりません");
+}
+
+async function reactionResponse(db: ReturnType<typeof createDb>, checkinId: string, viewerId: string) {
+  const map = await summarizeReactions(db, [checkinId], viewerId);
+  return { reactions: map.get(checkinId) ?? [] };
+}
+
+checkinRoutes.post("/checkins/:id/reactions", async (c) => {
+  const user = c.get("user");
+  await enforceRateLimit(c.env.WRITE_RATE_LIMITER, `write:${user.id}`);
+  const { emoji } = await parseJson(c, reactionInputSchema);
+  const db = createDb(c.env.DB);
+  const checkinId = c.req.param("id");
+  await assertCheckinExists(db, checkinId);
+  await db.insert(reactions).values({ id: crypto.randomUUID(), checkinId, userId: user.id, emoji }).onConflictDoNothing();
+  return c.json(await reactionResponse(db, checkinId, user.id));
+});
+
+checkinRoutes.delete("/checkins/:id/reactions/:emoji", async (c) => {
+  const user = c.get("user");
+  const emoji = parseWith(emojiSchema, c.req.param("emoji"));
+  const db = createDb(c.env.DB);
+  const checkinId = c.req.param("id");
+  await assertCheckinExists(db, checkinId);
+  await db
+    .delete(reactions)
+    .where(and(eq(reactions.checkinId, checkinId), eq(reactions.userId, user.id), eq(reactions.emoji, emoji)));
+  return c.json(await reactionResponse(db, checkinId, user.id));
+});

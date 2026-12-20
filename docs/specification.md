@@ -1,162 +1,128 @@
 # CinemaLog 仕様書
 
-## 1. アプリ概要
+## 1. 概要
 
-映画館に特化したチェックイン＆共有 Web サービス。ユーザーは Discord アカウントでログインし、所属する Discord ギルド(=グループ)単位で「どの映画館で・何を観て・どう感じたか」を投稿・共有する。投稿はグループの Discord チャンネルへ Webhook で自動通知される。
+観た映画と映画館を記録(チェックイン)し、ログインしたメンバー全員で 1 つのタイムラインを共有する Web サービス。
+作品情報は映画.com の作品ページ URL から OGP で取得する。ログインはパスキー(WebAuthn)のみ。
 
-インフラは **Cloudflare 無料枠のみ**(Workers / D1 / Queues / Static Assets / Rate Limiting)で完結する設計。
+旧版(Discord ギルド連携・コメント・Discord 通知・Better Auth)から作り直した。旧版の要件は
+[movie_swarm_app/prompt.md](movie_swarm_app/prompt.md) に残している。
 
-## 2. 技術構成
+## 2. 技術構成(bsm_contents_club と同じスタック)
 
 | レイヤ | 技術 |
 | --- | --- |
-| フロントエンド | Vite + React 19 SPA(`src/client/main.tsx`)/ TanStack Query / Tailwind CSS |
-| バックエンド API | Hono(同一 Worker 上の `/api/*`)。SPA と同一オリジン配信のため CORS 不要 |
-| 認証 | Better Auth + Discord OAuth(スコープ `identify` `guilds`)、Drizzle アダプター |
-| データベース | Cloudflare D1(SQLite)+ Drizzle ORM |
-| 非同期処理 | Cloudflare Queues(Discord 通知配信、max_batch_size=10、リトライ3回、DLQ あり) |
-| バリデーション | Zod スキーマを `shared/schemas.ts` でクライアント/サーバー共有 |
-| テスト | Vitest + @cloudflare/vitest-pool-workers(workerd + ローカル D1) |
-| CI/CD | GitHub Actions — PR/push で型チェック+テスト、main への push でマイグレーション適用 → deploy |
+| 実行環境 | Cloudflare Workers(1 Worker が `/api/*` と SPA 配信を兼ねる。Static Assets の SPA フォールバック) |
+| ビルド | Vite 8 + `@cloudflare/vite-plugin` |
+| フロントエンド | React 19 SPA / TanStack Router(ファイルベース、`src/client/routes`)/ TanStack Query |
+| スタイル | Tailwind CSS v4 + shadcn/ui(Radix UI)、lucide-react、sonner |
+| API | Hono(`src/server`)。入力検証は Zod 4(`src/shared/schemas.ts` をクライアントと共有) |
+| DB | Cloudflare D1 + Drizzle ORM。マイグレーションは `migrations/`(drizzle-kit で生成、wrangler で適用) |
+| 認証 | パスキー(`@simplewebauthn/server` / `browser`)+ D1 に保存する自前セッション(Cookie) |
+| テスト | Vitest + `@cloudflare/vitest-pool-workers`(workerd + ローカル D1) |
 
-エントリポイントは `src/worker.ts` で、次の2ハンドラを持つ:
+## 3. 機能
 
-- `fetch` — `/api/*` は Hono アプリへ、それ以外は静的アセット(`dist/client`、SPA フォールバック)
-- `queue` — Discord 通知の Queue コンシューマ
+### 3.1 アカウント・認証
 
-## 3. 機能仕様
+- **新規登録**: 表示名(1〜40 字)を入力 → パスキーを作成 → ユーザー・パスキー・セッションを作成
+  - `REGISTRATION_CODE` が設定されていれば招待コードの一致を求める(未設定なら誰でも登録可)
+- **ログイン**: discoverable credential を使い、ユーザー名の入力なしでパスキーを選んでログイン
+- **パスキー管理**(設定画面): 一覧・追加・名前変更・削除。最後の 1 つは削除できない
+- アカウント復旧の手段は無い。パスキーを 2 つ以上(別端末や同期型)登録しておくよう画面で案内する
+- WebAuthn のチャレンジは D1(`auth_challenges`)に 5 分間保存し、`cl_challenge` Cookie(HttpOnly・SameSite=Strict)で結び付けて 1 回で消費する
+- RP ID / オリジンはリクエスト先から決める(同一オリジン配信のため)
+- セッション: ランダムトークンを `cl_session` Cookie(HttpOnly・SameSite=Lax・https では Secure)に入れ、D1 には SHA-256 ハッシュだけを保存。有効期間 30 日、残り 15 日を切ったら利用時に延長
 
-### 3.1 認証・ユーザー
+### 3.2 チェックイン
 
-- Discord OAuth のみ(`/api/auth/sign-in/discord`)。セッションは Cookie ベース
-- `/api/auth/*` 以外の全 API はセッション必須(未認証は 401)
-- `user` テーブルには Better Auth 標準カラムに加えて `discordId` / `username` / `avatarUrl` を保持
+| 項目 | 内容 |
+| --- | --- |
+| 映画.com URL | 必須。https・`eiga.com` 配下のみ、ポート・認証情報付きは拒否、クエリとハッシュは除去(作成時のみ、編集不可) |
+| 映画館名 | 必須、1〜120 字 |
+| 鑑賞日 | 必須、1900-01-01〜今日(JST)、既定は今日 |
+| 評価 | ★1〜5、任意 |
+| 感想 | 0〜2000 字、任意 |
 
-### 3.2 グループ(Discord ギルド連携)
+- 作成・編集・削除は本人のみ(他人は 403)。削除するとリアクションも消える
+- タイムライン(`GET /api/checkins`)は新しい順のカーソル式ページング(`createdAt` + `id` で同時刻も取りこぼさない、1〜50 件・既定 20)。`userId` 指定でその人の記録のみ
+- 各チェックインに投稿者・作品・絵文字別リアクション集計(自分が押したかの `mine` 付き)を含める。リアクションはページ分を 1 クエリで集計する
 
-- `POST /api/groups/sync` で Discord API から所属ギルドを取得し、`groups` / `user_group` に upsert。脱退したギルドの所属レコードは削除(差分同期)
-- ギルドの管理権限を持つユーザーは `can_manage: true` となり、グループ設定を編集可能
-- グループ設定(`PATCH /api/groups/:groupId`、管理者のみ): Discord Webhook URL(`https://discord.com/api/webhooks/` 始まりのみ許可、最大512字)と通知チャンネル ID を登録
-- **Webhook URL と通知チャンネル ID の両方が設定済みの場合のみ `is_active` となり、チェックイン投稿が可能になる**
-- Webhook URL は機密扱いで API レスポンスには返さず、`hasWebhook`(設定済みか)のみ返す
+### 3.3 映画情報(OGP)
 
-### 3.3 映画情報(OGP 取得)
+- `POST /api/movies/preview` とチェックイン作成時に取得し、`movies`(URL UNIQUE)にキャッシュ。TTL は `MOVIE_CACHE_TTL_SECONDS`(既定 7 日)。再取得に失敗したら古いキャッシュで続行
+- リダイレクトは自動で追わず、遷移先が映画.com であることを確かめて最大 3 回まで追う(SSRF 対策)
+- `HTMLRewriter` のストリーミングでパース。`og:title` の「 : 作品情報・キャスト・あらすじ - 映画.com」等の接尾辞は除去
+- `og:image` は https の URL だけ採用し、映画.com の「画像なし」プレースホルダーはポスター無しとして扱う
 
-- `POST /api/movies/preview` に映画.com の URL を渡すと、OGP(タイトル・画像・概要)を取得して `movie` テーブルにキャッシュ
-  - URL UNIQUE、TTL は `MOVIE_CACHE_TTL_SECONDS`(デフォルト 604800 秒 = 7日)
-- URL バリデーション(SSRF 対策、`shared/schemas.ts` の `movieUrlSchema`):
-  - https 必須
-  - ホストは `eiga.com` / `*.eiga.com` のみ
-  - ポート指定・認証情報付き URL は拒否
-  - クエリ・ハッシュは正規化で除去
-- 取得は `HTMLRewriter` によるストリーミングパースで Workers の CPU 10ms 制限内に収める
+### 3.4 リアクション
 
-### 3.4 チェックイン
+- 絵文字 1 つ(`RGI_Emoji`。ZWJ 結合・肌色修飾・国旗も 1 つとして扱い、数字や `#` は拒否)
+- 同じ人×チェックイン×絵文字は 1 回まで(重複は無視)。もう一度押すと取り消し
+- ピッカーのプリセット: 👍 ❤️ 🎬 😂 😭 🔥 🤯 🍿(`src/shared/constants.ts`)
 
-- `POST /api/checkins` — 投稿項目:
-  - `groupId`(UUID、所属グループのみ)
-  - `theaterName`(映画館名、1〜120字)
-  - `movieUrl`(映画.com URL)
-  - `reviewText`(感想、最大2000字、任意)
-  - `rating`(★1〜5、任意)
-  - `watchedAt`(鑑賞日、任意)
-- チェックイン本体と通知 outbox レコードを `db.batch` で**原子的に登録**し、その後 Queue へエンキュー。エンキュー失敗でもチェックイン自体は成功扱い(outbox が pending で残り追跡可能)
-- `GET /api/checkins?groupId=...` — グループのタイムライン取得
-  - **カーソルページネーション**: カーソルは `createdAtMs_id` 形式。同時刻の行を取りこぼさないよう id でタイブレーク。limit は 1〜50(デフォルト20)
-  - 各項目に投稿者情報・映画情報・コメント数・絵文字別リアクション集計(自分が押したかの `mine` フラグ付き)を含む
-  - リアクションはページ内チェックイン分を1クエリで取得して集計(N+1 回避)
+### 3.5 横断的な仕組み
 
-### 3.5 コメント
+- `/api/auth/*` と `/api/health` 以外は `requireUser` ミドルウェアでセッション必須(未認証は 401)
+- Hono の `csrf()` と `secureHeaders()`、API レスポンスは `Cache-Control: no-store`
+- レート制限(Workers Rate Limiting): 認証系 POST は IP 単位 10 回/60 秒、書き込み・OGP 取得はユーザー単位 30 回/60 秒。超過は 429
+- エラーは `{ error, code }` の JSON で返す
 
-- `GET /api/comments/:checkinId` — 作成順で最大200件。投稿者名・アバター付き
-- `POST /api/comments/:checkinId` — 本文 1〜1000字
+## 4. API
 
-### 3.6 リアクション
+| メソッド・パス | 内容 |
+| --- | --- |
+| `GET /api/health` | 稼働確認 |
+| `GET /api/auth/config` | 招待コードが必要か |
+| `POST /api/auth/register/options` → `/verify` | 新規登録(パスキー作成) |
+| `POST /api/auth/login/options` → `/verify` | ログイン |
+| `DELETE /api/auth/session` | ログアウト |
+| `GET / PATCH /api/me` | 自分の情報・表示名変更 |
+| `GET /api/me/passkeys` | パスキー一覧 |
+| `POST /api/me/passkeys/options` → `/verify` | パスキー追加 |
+| `PATCH / DELETE /api/me/passkeys/:id` | 名前変更・削除 |
+| `GET /api/users/:id` | プロフィールとチェックイン数 |
+| `POST /api/movies/preview` | 映画.com の作品情報取得 |
+| `GET / POST /api/checkins` | タイムライン・投稿 |
+| `GET / PATCH / DELETE /api/checkins/:id` | 詳細・編集・削除 |
+| `POST /api/checkins/:id/reactions` | リアクション追加 |
+| `DELETE /api/checkins/:id/reactions/:emoji` | リアクション取り消し |
 
-- `GET /api/reactions/:checkinId` — 絵文字別の集計(count と自分の `mine` フラグ)
-- `POST /api/reactions/:checkinId` — 絵文字を1つ追加
-  - 絵文字は `RGI_Emoji` 正規表現で検証(ZWJ 結合・肌色修飾・国旗を1絵文字として扱い、数字や `#` は拒否)。`:custom_name:` 形式も許可
-  - 同一ユーザー×同一チェックイン×同一絵文字は UNIQUE(重複は `onConflictDoNothing`)
-- `DELETE /api/reactions/:checkinId/:emoji` — 自分のリアクションを削除
-
-### 3.7 Discord 通知(Queue コンシューマ)
-
-- チェックイン投稿時に outbox(pending)を作成 → Queue 経由でコンシューマがグループの Webhook へリッチ Embed を送信
-- **冪等性**: 再配信時は outbox の status が `sent` なら ack のみで二重通知しない
-- 失敗時は attempts / lastError を記録して `retry()`。最大4回試行(初回+リトライ3回、`wrangler.toml` の `max_retries` と一致させる)で `failed` にし、DLQ(`cinemalog-notifications-dlq`)へ移送
-
-### 3.8 認可(横断的)
-
-全ての読み書きで「対象がリクエストユーザーの所属グループに属するか」を `src/server/lib/authz.ts` に集約して検証:
-
-- `assertGroupMember` — グループメンバーであること
-- `assertGroupManager` — グループ管理者(`can_manage`)であること
-- `assertCheckinAccess` — チェックインが所属グループに属すること
-
-### 3.9 レート制限(横断的)
-
-- 書込系・外部フェッチ系エンドポイント(checkin / comment / reaction / sync / ogp)に、Cloudflare Rate Limiting バインディングでユーザー単位 **20回/60秒** を適用(スコープ別キー `{scope}:{userId}`)
-- 超過時は 429。バインディング未設定時(ローカルテスト等)は素通し
-
-## 4. API 一覧
-
-すべて `/api/*` 配下。`/api/auth/*` 以外は認証必須(セッション Cookie)。RL = レート制限あり。
-
-| メソッド・パス | 内容 | 認可 |
-| --- | --- | --- |
-| `GET/POST /api/auth/*` | Better Auth(Discord OAuth・セッション) | 不要 |
-| `GET /api/me` | ログイン中ユーザー情報 | 認証 |
-| `GET /api/groups` | 所属グループ一覧 | 認証 |
-| `POST /api/groups/sync` | Discord ギルド再同期 | 認証 + RL |
-| `PATCH /api/groups/:groupId` | Webhook/通知チャンネル設定 | グループ管理者 |
-| `POST /api/movies/preview` | 映画.com OGP 取得・キャッシュ | 認証 + RL |
-| `GET /api/checkins` | タイムライン(カーソル式) | グループメンバー |
-| `POST /api/checkins` | チェックイン投稿 | グループメンバー + RL |
-| `GET /api/comments/:checkinId` | コメント一覧 | チェックインのグループメンバー |
-| `POST /api/comments/:checkinId` | コメント投稿 | 同上 + RL |
-| `GET /api/reactions/:checkinId` | リアクション集計 | 同上 |
-| `POST /api/reactions/:checkinId` | リアクション追加 | 同上 + RL |
-| `DELETE /api/reactions/:checkinId/:emoji` | 自分のリアクション削除 | 同上 |
-
-## 5. データモデル(D1 / `src/server/db/schema.ts`)
+## 5. データモデル(`src/server/db/schema.ts`)
 
 | テーブル | 内容 |
 | --- | --- |
-| `user` / `session` / `account` / `verification` | Better Auth 管理(user に discordId・username・avatarUrl を追加) |
-| `groups` | Discord ギルド。`discord_guild_id` UNIQUE、`webhook_url`・`notify_channel_id`・`is_active` |
-| `user_group` | 所属関係(user_id + group_id の複合 PK、`can_manage` フラグ) |
-| `movie` | 映画.com 作品キャッシュ(`url` UNIQUE、`fetched_at` で TTL 判定) |
-| `checkin` | 映画館名・評価・感想・鑑賞日。`(group_id, created_at)` インデックスでタイムライン最適化 |
-| `comment` | チェックインへのコメント |
-| `reaction` | チェックインへの絵文字リアクション(checkin×user×emoji UNIQUE) |
-| `notification_outbox` | 通知配信状態(pending / sent / failed、attempts・lastError・sentAt) |
+| `users` | 表示名 |
+| `passkeys` | credential ID(PK)・公開鍵(base64url)・カウンタ・transports・名前・最終使用日時 |
+| `auth_challenges` | WebAuthn のチャレンジ(5 分で失効、1 回で消費) |
+| `sessions` | トークンの SHA-256・有効期限 |
+| `movies` | 映画.com の作品キャッシュ(`url` UNIQUE) |
+| `checkins` | 映画館名・評価・感想・鑑賞日。`(created_at, id)` と `(user_id, created_at, id)` のインデックス |
+| `reactions` | `(checkin_id, user_id, emoji)` UNIQUE |
 
-- タイムスタンプはミリ秒 epoch(`timestamp_ms`)、デフォルトは `unixepoch('subsec') * 1000`
-- 外部キーは基本 cascade 削除、`checkin` → `movie` のみ restrict
-- ID は `crypto.randomUUID()` で生成
+- 日時はミリ秒 epoch、ID は `crypto.randomUUID()`
+- ユーザー削除でパスキー・セッション・チェックイン・リアクションをカスケード削除。`checkins → movies` は restrict
 
-## 6. 画面構成(SPA、単一画面)
+## 6. 画面
 
-1. **ログイン画面** — 未認証時。「Discordでログイン」ボタンのみ
-2. **メイン画面** — サイドバー(グループ一覧+再同期ボタン)と、選択グループのコンテンツ:
-   - 管理者のみ: グループ設定パネル(Webhook URL・通知チャンネル ID)
-   - グループが active な場合: チェックイン投稿フォーム(URL 入力の blur で映画プレビュー表示、★1〜5、鑑賞日)+ 無限スクロール式タイムライン(「もっと見る」)
-   - inactive の場合: 設定を促すメッセージ(管理者/一般メンバーで文言が異なる)
-   - 各チェックインカード: ポスター画像・投稿者・映画館名・感想・★・リアクションバー(プリセット絵文字 👍❤️🎬😂😭🔥 のピッカー)・コメント欄(トグル表示)
+| パス | 画面 |
+| --- | --- |
+| `/login` | ログイン / 新規登録(タブ切替)。未対応ブラウザでは案内を表示 |
+| `/` | タイムライン(無限スクロール + 「もっと見る」) |
+| `/checkins/new` | チェックイン投稿(URL 入力後にプレビュー、★入力、鑑賞日) |
+| `/checkins/:id` | チェックイン詳細(作品のあらすじも表示) |
+| `/checkins/:id/edit` | 編集(本人のみ) |
+| `/users/:id` | ユーザーのプロフィールとチェックイン一覧 |
+| `/settings` | 表示名・パスキー管理 |
 
-## 7. 環境変数・バインディング(`wrangler.toml`)
+- ログインが必要な画面は `_authed` レイアウトでまとめ、未ログインなら `/login?redirect=...` へ送る(戻り先は同一オリジンのパスのみ)
+- 既定はダークテーマ。アカウントメニューからライト / 端末に合わせるを選べる(`localStorage` に保存)
+
+## 7. 環境変数・バインディング(`wrangler.jsonc`)
 
 | 名前 | 種別 | 内容 |
 | --- | --- | --- |
-| `DB` | D1 | メインデータベース |
-| `ASSETS` | Static Assets | `dist/client`(SPA フォールバック) |
-| `NOTIFICATION_QUEUE` | Queue producer | 通知エンキュー |
-| `RATE_LIMITER` | Rate Limiting | 20回/60秒(ユーザー単位) |
-| `APP_URL` | var | アプリの公開 URL(Better Auth の baseURL 兼 Embed リンク) |
-| `MOVIE_CACHE_TTL_SECONDS` | var | 映画情報キャッシュ TTL(デフォルト 604800) |
-| `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET` / `BETTER_AUTH_SECRET` | secret | OAuth・セッション署名 |
-
-## 8. 関連ドキュメント
-
-- 開発の元となった要件・設計プロンプト: [docs/movie_swarm_app/prompt.md](movie_swarm_app/prompt.md)
-- セットアップ手順・npm スクリプト: [README.md](../README.md)
+| `DB` | D1 | メイン DB |
+| `AUTH_RATE_LIMITER` / `WRITE_RATE_LIMITER` | Rate Limiting | 前述 |
+| `MOVIE_CACHE_TTL_SECONDS` | var | OGP キャッシュ TTL(秒) |
+| `REGISTRATION_CODE` | secret(任意) | 新規登録の招待コード |

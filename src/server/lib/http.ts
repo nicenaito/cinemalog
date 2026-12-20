@@ -1,29 +1,35 @@
+import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
-import type { z, ZodTypeAny } from "zod";
+import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { z } from "zod";
 
-export async function parseJson<S extends ZodTypeAny>(request: Request, schema: S): Promise<z.output<S>> {
-  const parsed = schema.safeParse(await request.json().catch(() => null));
-  if (!parsed.success) {
-    const issues = parsed.error.issues.map((issue) => issue.message).filter(Boolean);
-    throw new HTTPException(400, { message: issues.join(", ") || "Invalid request" });
+/** `{ error, code }` 形式のエラーレスポンスを投げる。app.onError が JSON に変換する。 */
+export class ApiError extends HTTPException {
+  readonly code: string;
+
+  constructor(status: ContentfulStatusCode, message: string, code: string) {
+    super(status, { message });
+    this.code = code;
   }
+}
+
+export const badRequest = (message: string, code = "invalid_request") => new ApiError(400, message, code);
+export const notFound = (message = "見つかりませんでした", code = "not_found") => new ApiError(404, message, code);
+export const forbidden = (message = "この操作は許可されていません", code = "forbidden") => new ApiError(403, message, code);
+
+function firstIssueMessage(error: z.ZodError): string {
+  return error.issues[0]?.message || "入力内容が正しくありません";
+}
+
+export async function parseJson<S extends z.ZodType>(c: Context, schema: S): Promise<z.output<S>> {
+  const body = await c.req.json().catch(() => undefined);
+  const parsed = schema.safeParse(body);
+  if (!parsed.success) throw badRequest(firstIssueMessage(parsed.error));
   return parsed.data;
 }
 
-export function parseQuery<S extends ZodTypeAny>(query: Record<string, string | undefined>, schema: S): z.output<S> {
-  const parsed = schema.safeParse(query);
-  if (!parsed.success) {
-    const issues = parsed.error.issues.map((issue) => `${issue.path.join(".")}: ${issue.message}`);
-    throw new HTTPException(400, { message: issues.join(", ") || "Invalid query" });
-  }
+export function parseWith<S extends z.ZodType>(schema: S, value: unknown): z.output<S> {
+  const parsed = schema.safeParse(value);
+  if (!parsed.success) throw badRequest(firstIssueMessage(parsed.error));
   return parsed.data;
-}
-
-export function jsonError(error: unknown, method?: string, path?: string) {
-  if (error instanceof HTTPException) {
-    return { status: error.status, body: { error: error.message } };
-  }
-  // webhook URL等の機密を含み得るため、エラー本文はメッセージのみ構造化ログへ
-  console.error(JSON.stringify({ level: "error", method, path, error: error instanceof Error ? error.message : String(error) }));
-  return { status: 500, body: { error: "Internal server error" } };
 }
