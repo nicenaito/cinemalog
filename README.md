@@ -4,6 +4,7 @@
 映画.com の作品 URL から作品情報を取り込み、★評価・感想・絵文字リアクションで交流できます。ログインはパスキー。
 
 - 仕様: [docs/specification.md](docs/specification.md)
+- AI エージェントの役割分担: [AGENTS.md](AGENTS.md)(ai-agent-roles-kit 1.2.0 から導入)
 - スタック: Cloudflare Workers / Hono / React 19 + Vite + TanStack Router・Query / Tailwind CSS v4 + shadcn/ui / D1 + Drizzle / パスキー(SimpleWebAuthn)
 
 ## 開発
