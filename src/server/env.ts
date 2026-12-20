@@ -7,9 +7,13 @@ export type Bindings = {
   /** 設定されていれば新規登録にこの招待コードを要求する */
   REGISTRATION_CODE?: string;
   MOVIE_CACHE_TTL_SECONDS?: string;
+  WEBAUTHN_RP_ID?: string;
+  IOS_APP_IDS?: string;
+  ANDROID_PACKAGE_NAME?: string;
+  ANDROID_CERT_SHA256?: string;
 };
 
 export type Env = {
   Bindings: Bindings;
-  Variables: { user: AuthUser };
+  Variables: { user: AuthUser; appToken: string };
 };

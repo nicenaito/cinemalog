@@ -57,6 +57,24 @@ export const sessions = sqliteTable(
   (table) => [index("sessions_user_idx").on(table.userId)],
 );
 
+export const appTokens = sqliteTable(
+  "app_tokens",
+  {
+    id: text("id").primaryKey(),
+    /** Bearer トークンの SHA-256(hex)。平文トークンは保存しない。 */
+    tokenHash: text("token_hash").notNull().unique(),
+    userId: text("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    deviceName: text("device_name"),
+    createdAt: createdAt(),
+    lastUsedAt: integer("last_used_at", { mode: "timestamp_ms" }),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("app_tokens_user_idx").on(table.userId),
+    index("app_tokens_expires_idx").on(table.expiresAt),
+  ],
+);
+
 /** 映画.com の作品情報(OGP)キャッシュ。 */
 export const movies = sqliteTable("movies", {
   id: text("id").primaryKey(),

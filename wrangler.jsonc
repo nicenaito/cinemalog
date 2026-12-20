@@ -8,8 +8,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
     "not_found_handling": "single-page-application",
-    // API リクエストを SPA の index.html に横取りされないよう、/api/* は常に Worker へ
-    "run_worker_first": ["/api/*"]
+    // API とアプリ連携 JSON は常に Worker へ送り、SPA の index.html より先に処理する
+    "run_worker_first": ["/api/*", "/.well-known/*"]
   },
   "observability": {
     "enabled": true

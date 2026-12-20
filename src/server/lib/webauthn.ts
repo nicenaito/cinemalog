@@ -8,28 +8,17 @@ import {
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import { and, eq, lt } from "drizzle-orm";
-import type { Context } from "hono";
-import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import type { Database } from "../db";
 import { authChallenges, passkeys } from "../db/schema";
 import { ApiError } from "./http";
-import { isSecureRequest } from "./session";
 
 const RP_NAME = "CinemaLog";
-const CHALLENGE_COOKIE = "cl_challenge";
-const CHALLENGE_TTL_MS = 5 * 60 * 1000;
+export const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
 type ChallengeKind = "registration" | "authentication";
 
-/**
- * RP ID とオリジンはリクエスト先から決める。API と SPA は同じ Worker から同一オリジンで
- * 配信されるため、ブラウザが見ているページのオリジンと一致する。
- */
-export function relyingParty(c: Context) {
-  const url = new URL(c.req.url);
-  return { rpID: url.hostname, origin: url.origin };
-}
+export type RelyingParty = { rpID: string; origins: string | string[] };
 
 /** WebAuthn のレスポンスは中身を SimpleWebAuthn が検証するので、ここでは形だけ確かめる。 */
 const credentialResponseSchema = z.looseObject({
@@ -48,7 +37,6 @@ export const authenticationResponseSchema = credentialResponseSchema.transform(
 );
 
 async function storeChallenge(
-  c: Context,
   db: Database,
   values: { challenge: string; kind: ChallengeKind; userId?: string; displayName?: string },
 ) {
@@ -64,21 +52,11 @@ async function storeChallenge(
     displayName: values.displayName ?? null,
     expiresAt: new Date(now + CHALLENGE_TTL_MS),
   });
-  setCookie(c, CHALLENGE_COOKIE, id, {
-    path: "/api",
-    httpOnly: true,
-    secure: isSecureRequest(c),
-    sameSite: "Strict",
-    maxAge: CHALLENGE_TTL_MS / 1000,
-  });
+  return id;
 }
 
-/** Cookie が指すチャレンジを 1 回だけ取り出す(取り出したら消す)。 */
-async function consumeChallenge(c: Context, db: Database, kind: ChallengeKind) {
-  const id = getCookie(c, CHALLENGE_COOKIE);
-  deleteCookie(c, CHALLENGE_COOKIE, { path: "/api", secure: isSecureRequest(c) });
-  if (!id) throw new ApiError(400, "操作の有効期限が切れました。もう一度やり直してください", "challenge_expired");
-
+/** チャレンジを 1 回だけ取り出す(取り出したら消す)。 */
+async function consumeChallenge(db: Database, id: string, kind: ChallengeKind) {
   const [row] = await db
     .delete(authChallenges)
     .where(and(eq(authChallenges.id, id), eq(authChallenges.kind, kind)))
@@ -101,11 +79,10 @@ function parseTransports(value: string | null): AuthenticatorTransport[] | undef
 
 /** 新規登録(displayName あり)またはパスキー追加(既存ユーザー)の登録オプションを作る。 */
 export async function startRegistration(
-  c: Context,
   db: Database,
+  { rpID }: Pick<RelyingParty, "rpID">,
   target: { userId: string; userName: string; displayName?: string },
 ) {
-  const { rpID } = relyingParty(c);
   const existing = target.displayName
     ? []
     : await db.select({ id: passkeys.id, transports: passkeys.transports }).from(passkeys).where(eq(passkeys.userId, target.userId));
@@ -120,27 +97,31 @@ export async function startRegistration(
     excludeCredentials: existing.map((row) => ({ id: row.id, transports: parseTransports(row.transports) })),
     authenticatorSelection: { residentKey: "required", userVerification: "preferred" },
   });
-  await storeChallenge(c, db, {
+  const challengeId = await storeChallenge(db, {
     challenge: options.challenge,
     kind: "registration",
     userId: target.userId,
     displayName: target.displayName,
   });
-  return options;
+  return { options, challengeId };
 }
 
 /**
  * 登録レスポンスを検証する。新規登録なら challenge.displayName が入っている。
  * パスキー追加の場合、呼び出し側は challenge.userId が現在のユーザーと一致することを確かめる。
  */
-export async function finishRegistration(c: Context, db: Database, response: RegistrationResponseJSON) {
-  const challenge = await consumeChallenge(c, db, "registration");
-  const { rpID, origin } = relyingParty(c);
+export async function finishRegistration(
+  db: Database,
+  { rpID, origins }: RelyingParty,
+  challengeId: string,
+  response: RegistrationResponseJSON,
+) {
+  const challenge = await consumeChallenge(db, challengeId, "registration");
 
   const verification = await verifyRegistrationResponse({
     response,
     expectedChallenge: challenge.challenge,
-    expectedOrigin: origin,
+    expectedOrigin: origins,
     expectedRPID: rpID,
     requireUserVerification: false,
   }).catch(() => ({ verified: false as const }));
@@ -161,17 +142,20 @@ export async function finishRegistration(c: Context, db: Database, response: Reg
   return { challenge, passkey };
 }
 
-export async function startAuthentication(c: Context, db: Database) {
-  const { rpID } = relyingParty(c);
+export async function startAuthentication(db: Database, { rpID }: Pick<RelyingParty, "rpID">) {
   // allowCredentials を空にして、端末に保存された(discoverable な)パスキーから選ばせる
   const options = await generateAuthenticationOptions({ rpID, userVerification: "preferred" });
-  await storeChallenge(c, db, { challenge: options.challenge, kind: "authentication" });
-  return options;
+  const challengeId = await storeChallenge(db, { challenge: options.challenge, kind: "authentication" });
+  return { options, challengeId };
 }
 
-export async function finishAuthentication(c: Context, db: Database, response: AuthenticationResponseJSON) {
-  const challenge = await consumeChallenge(c, db, "authentication");
-  const { rpID, origin } = relyingParty(c);
+export async function finishAuthentication(
+  db: Database,
+  { rpID, origins }: RelyingParty,
+  challengeId: string,
+  response: AuthenticationResponseJSON,
+) {
+  const challenge = await consumeChallenge(db, challengeId, "authentication");
 
   const [passkey] = await db.select().from(passkeys).where(eq(passkeys.id, response.id)).limit(1);
   if (!passkey) throw new ApiError(401, "このパスキーは登録されていません", "unknown_passkey");
@@ -179,7 +163,7 @@ export async function finishAuthentication(c: Context, db: Database, response: A
   const verification = await verifyAuthenticationResponse({
     response,
     expectedChallenge: challenge.challenge,
-    expectedOrigin: origin,
+    expectedOrigin: origins,
     expectedRPID: rpID,
     credential: {
       id: passkey.id,

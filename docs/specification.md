@@ -4,6 +4,7 @@
 
 観た映画と映画館を記録(チェックイン)し、ログインしたメンバー全員で 1 つのタイムラインを共有する Web サービス。
 作品情報は映画.com の作品ページ URL から OGP で取得する。ログインはパスキー(WebAuthn)のみ。
+ネイティブモバイルアプリ(iOS / Android)向けのバージョン付き JSON API(`/api/v1/*`)およびパスキー連携ファイル(`/.well-known/*`)も同一 Worker で提供する(詳細は [docs/mobile-api-design.md](mobile-api-design.md))。
 
 旧版(Discord ギルド連携・コメント・Discord 通知・Better Auth)から作り直した。旧版の要件は
 [movie_swarm_app/prompt.md](movie_swarm_app/prompt.md) に残している。
@@ -12,27 +13,33 @@
 
 | レイヤ | 技術 |
 | --- | --- |
-| 実行環境 | Cloudflare Workers(1 Worker が `/api/*` と SPA 配信を兼ねる。Static Assets の SPA フォールバック) |
+| 実行環境 | Cloudflare Workers(1 Worker が `/api/*`・`/api/v1/*`・`/.well-known/*` と SPA 配信を兼ねる。Static Assets の SPA フォールバック) |
 | ビルド | Vite 8 + `@cloudflare/vite-plugin` |
 | フロントエンド | React 19 SPA / TanStack Router(ファイルベース、`src/client/routes`)/ TanStack Query |
 | スタイル | Tailwind CSS v4 + shadcn/ui(Radix UI)、lucide-react、sonner |
-| API | Hono(`src/server`)。入力検証は Zod 4(`src/shared/schemas.ts` をクライアントと共有) |
+| API | Hono(`src/server`)。アプリ向け `/api/v1/*` は `@hono/zod-openapi` で構成し `docs/api/openapi.json` を生成。入力検証は Zod 4(`src/shared/schemas.ts` を共有) |
 | DB | Cloudflare D1 + Drizzle ORM。マイグレーションは `migrations/`(drizzle-kit で生成、wrangler で適用) |
-| 認証 | パスキー(`@simplewebauthn/server` / `browser`)+ D1 に保存する自前セッション(Cookie) |
+| 認証 | パスキー(`@simplewebauthn/server` / `browser`)+ Web は D1 の自前セッション(Cookie)、アプリは D1 のアプリトークン(Bearer) |
 | テスト | Vitest + `@cloudflare/vitest-pool-workers`(workerd + ローカル D1) |
 
 ## 3. 機能
 
 ### 3.1 アカウント・認証
 
-- **新規登録**: 表示名(1〜40 字)を入力 → パスキーを作成 → ユーザー・パスキー・セッションを作成
-  - `REGISTRATION_CODE` が設定されていれば招待コードの一致を求める(未設定なら誰でも登録可)
+- **新規登録**: 表示名(1〜40 字)を入力 → パスキーを作成 → ユーザー・パスキーを作成(Web はセッション Cookie、アプリは Bearer トークンを発行)
+  - `REGISTRATION_CODE` が設定されていれば招待コードの一致を求める(未設定なら誰でも登録可。アプリからの新規登録も Web と同じ条件)
 - **ログイン**: discoverable credential を使い、ユーザー名の入力なしでパスキーを選んでログイン
 - **パスキー管理**(設定画面): 一覧・追加・名前変更・削除。最後の 1 つは削除できない
 - アカウント復旧の手段は無い。パスキーを 2 つ以上(別端末や同期型)登録しておくよう画面で案内する
-- WebAuthn のチャレンジは D1(`auth_challenges`)に 5 分間保存し、`cl_challenge` Cookie(HttpOnly・SameSite=Strict)で結び付けて 1 回で消費する
-- RP ID / オリジンはリクエスト先から決める(同一オリジン配信のため)
-- セッション: ランダムトークンを `cl_session` Cookie(HttpOnly・SameSite=Lax・https では Secure)に入れ、D1 には SHA-256 ハッシュだけを保存。有効期間 30 日、残り 15 日を切ったら利用時に延長
+- **Web の認証(`/api/*`)**:
+  - WebAuthn のチャレンジは D1(`auth_challenges`)に 5 分間保存し、`cl_challenge` Cookie(HttpOnly・SameSite=Strict)で結び付けて 1 回で消費する
+  - RP ID / オリジンはリクエスト先から決める(同一オリジン配信のため)
+  - セッション: ランダムトークンを `cl_session` Cookie(HttpOnly・SameSite=Lax・https では Secure)に入れ、D1 には SHA-256 ハッシュだけを保存。有効期間 30 日、残り 15 日を切ったら利用時に延長
+- **アプリ向け認証(`/api/v1/*`)**:
+  - チャレンジは Cookie を使わずレスポンスの `challengeId` で受け渡し、D1(`auth_challenges`)に 5 分間保存して 1 回で消費する(`challengeId` 欠落は `400 invalid_request`、送られた ID の不存在・期限切れ・再利用・種別不一致は `400 challenge_expired`)
+  - **アプリトークン**: `cat_` + 32 バイト乱数(base64url)を `Authorization: Bearer` で送信し、D1(`app_tokens`)には SHA-256 ハッシュのみ保存。有効期間は **90 日固定(延長なし)**。`lastUsedAt` は 1 時間以上経過した利用時のみ更新し、期限切れは `401` でパスキー再ログインを求める。`DELETE /api/v1/auth/session` は有効なトークンのみ失効して `204`、期限切れ・無効トークンは `401`
+  - RP ID は環境変数 `WEBAUTHN_RP_ID` で固定可能(未設定時はリクエスト先ホスト名)。Web 本番ドメインと揃えることで Web・アプリ間で同じパスキーを共用できる
+  - ネイティブパスキー連携用に `/.well-known/apple-app-site-association`(iOS)と `/.well-known/assetlinks.json`(Android)を配信する(該当する環境変数が未設定なら `404`。詳細は [docs/mobile-api-design.md](mobile-api-design.md))
 
 ### 3.2 チェックイン
 
@@ -63,9 +70,11 @@
 
 ### 3.5 横断的な仕組み
 
-- `/api/auth/*` と `/api/health` 以外は `requireUser` ミドルウェアでセッション必須(未認証は 401)
-- Hono の `csrf()` と `secureHeaders()`、API レスポンスは `Cache-Control: no-store`
-- レート制限(Workers Rate Limiting): 認証系 POST は IP 単位 10 回/60 秒、書き込み・OGP 取得はユーザー単位 30 回/60 秒。超過は 429
+- 認証境界は Web(`/api/*`)とアプリ(`/api/v1/*`)で完全に分離する
+  - Web: `/api/auth/*` と `/api/health` 以外は `requireUser` ミドルウェアで Cookie セッション必須(未認証は 401)。Bearer トークンは読まない。Hono の `csrf()` を適用
+  - アプリ: `/api/v1/auth/config`・`/register/*`・`/login/*` 以外は `requireAppToken` ミドルウェアで Bearer トークン必須(未認証は `WWW-Authenticate: Bearer` 付きの 401)。Cookie は読まず、`csrf()` の対象外
+- `/api/*`(Web と v1 の両方)に `secureHeaders()` と `Cache-Control: no-store` を適用。`/.well-known/*` は対象外で、配信成功時は `Cache-Control: public, max-age=300`
+- レート制限(Workers Rate Limiting): 認証系 POST は IP 単位 10 回/60 秒(Web は `auth:<IP>`、v1 は `auth:v1:<IP>` の別枠)、書き込み・OGP 取得はユーザー単位 30 回/60 秒(Web と v1 で合算)。超過は 429
 - エラーは `{ error, code }` の JSON で返す
 
 ## 4. API
@@ -88,6 +97,13 @@
 | `POST /api/checkins/:id/reactions` | リアクション追加 |
 | `DELETE /api/checkins/:id/reactions/:emoji` | リアクション取り消し |
 
+### 4.1 モバイルアプリ向け API v1(`/api/v1/*`)と `/.well-known/*`
+
+- 上記 Web API のうち `/api/health` を除く全 22 エンドポイントと同等の機能を `/api/v1/*` として Bearer 認証で提供する(業務ロジックは `src/server/services/` で Web と共有、新機能は追加しない)
+- v1 内は後方互換を保った追加のみ許可し、契約は `docs/api/openapi.json`(OpenAPI 3.0.3、HTTP 非配信)として生成・コミットしてテストで一致を検証する
+- ネイティブパスキー連携用に `GET /.well-known/apple-app-site-association` と `GET /.well-known/assetlinks.json` を提供する(`wrangler.jsonc` の `assets.run_worker_first` に `"/.well-known/*"` を設定し、環境変数設定時のみ 200 JSON・未設定時は 404)
+- 各エンドポイントの詳細・スキーマ・エラーコードは [docs/mobile-api-design.md](mobile-api-design.md) および [docs/api/openapi.json](api/openapi.json) を参照
+
 ## 5. データモデル(`src/server/db/schema.ts`)
 
 | テーブル | 内容 |
@@ -95,13 +111,14 @@
 | `users` | 表示名 |
 | `passkeys` | credential ID(PK)・公開鍵(base64url)・カウンタ・transports・名前・最終使用日時 |
 | `auth_challenges` | WebAuthn のチャレンジ(5 分で失効、1 回で消費) |
-| `sessions` | トークンの SHA-256・有効期限 |
+| `sessions` | Web セッション用トークンの SHA-256・有効期限 |
+| `app_tokens` | アプリ用 Bearer トークンの SHA-256・端末名・最終使用日時・有効期限(90 日固定) |
 | `movies` | 映画.com の作品キャッシュ(`url` UNIQUE) |
 | `checkins` | 映画館名・評価・感想・鑑賞日。`(created_at, id)` と `(user_id, created_at, id)` のインデックス |
 | `reactions` | `(checkin_id, user_id, emoji)` UNIQUE |
 
 - 日時はミリ秒 epoch、ID は `crypto.randomUUID()`
-- ユーザー削除でパスキー・セッション・チェックイン・リアクションをカスケード削除。`checkins → movies` は restrict
+- ユーザー削除でパスキー・セッション・アプリトークン・チェックイン・リアクションをカスケード削除。`checkins → movies` は restrict
 
 ## 6. 画面
 
@@ -125,4 +142,8 @@
 | `DB` | D1 | メイン DB |
 | `AUTH_RATE_LIMITER` / `WRITE_RATE_LIMITER` | Rate Limiting | 前述 |
 | `MOVIE_CACHE_TTL_SECONDS` | var | OGP キャッシュ TTL(秒) |
-| `REGISTRATION_CODE` | secret(任意) | 新規登録の招待コード |
+| `REGISTRATION_CODE` | secret(任意) | 新規登録の招待コード(Web・アプリ共通) |
+| `WEBAUTHN_RP_ID` | var(任意) | アプリ向け WebAuthn の固定 RP ID(未設定時はリクエスト先ホスト名) |
+| `IOS_APP_IDS` | var(任意) | iOS AASA で配信する `<TeamID>.<BundleID>`(カンマ区切り複数可) |
+| `ANDROID_PACKAGE_NAME` | var(任意) | Android `assetlinks.json` のパッケージ名 |
+| `ANDROID_CERT_SHA256` | var(任意) | Android 署名証明書の SHA-256 フィンガープリント(カンマ区切り複数可。`assetlinks.json` 配信と WebAuthn の `android:apk-key-hash:` 許可オリジン導出に使用) |
