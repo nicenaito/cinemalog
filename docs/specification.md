@@ -1,0 +1,128 @@
+# CinemaLog 仕様書
+
+## 1. 概要
+
+観た映画と映画館を記録(チェックイン)し、ログインしたメンバー全員で 1 つのタイムラインを共有する Web サービス。
+作品情報は映画.com の作品ページ URL から OGP で取得する。ログインはパスキー(WebAuthn)のみ。
+
+旧版(Discord ギルド連携・コメント・Discord 通知・Better Auth)から作り直した。旧版の要件は
+[movie_swarm_app/prompt.md](movie_swarm_app/prompt.md) に残している。
+
+## 2. 技術構成(bsm_contents_club と同じスタック)
+
+| レイヤ | 技術 |
+| --- | --- |
+| 実行環境 | Cloudflare Workers(1 Worker が `/api/*` と SPA 配信を兼ねる。Static Assets の SPA フォールバック) |
+| ビルド | Vite 8 + `@cloudflare/vite-plugin` |
+| フロントエンド | React 19 SPA / TanStack Router(ファイルベース、`src/client/routes`)/ TanStack Query |
+| スタイル | Tailwind CSS v4 + shadcn/ui(Radix UI)、lucide-react、sonner |
+| API | Hono(`src/server`)。入力検証は Zod 4(`src/shared/schemas.ts` をクライアントと共有) |
+| DB | Cloudflare D1 + Drizzle ORM。マイグレーションは `migrations/`(drizzle-kit で生成、wrangler で適用) |
+| 認証 | パスキー(`@simplewebauthn/server` / `browser`)+ D1 に保存する自前セッション(Cookie) |
+| テスト | Vitest + `@cloudflare/vitest-pool-workers`(workerd + ローカル D1) |
+
+## 3. 機能
+
+### 3.1 アカウント・認証
+
+- **新規登録**: 表示名(1〜40 字)を入力 → パスキーを作成 → ユーザー・パスキー・セッションを作成
+  - `REGISTRATION_CODE` が設定されていれば招待コードの一致を求める(未設定なら誰でも登録可)
+- **ログイン**: discoverable credential を使い、ユーザー名の入力なしでパスキーを選んでログイン
+- **パスキー管理**(設定画面): 一覧・追加・名前変更・削除。最後の 1 つは削除できない
+- アカウント復旧の手段は無い。パスキーを 2 つ以上(別端末や同期型)登録しておくよう画面で案内する
+- WebAuthn のチャレンジは D1(`auth_challenges`)に 5 分間保存し、`cl_challenge` Cookie(HttpOnly・SameSite=Strict)で結び付けて 1 回で消費する
+- RP ID / オリジンはリクエスト先から決める(同一オリジン配信のため)
+- セッション: ランダムトークンを `cl_session` Cookie(HttpOnly・SameSite=Lax・https では Secure)に入れ、D1 には SHA-256 ハッシュだけを保存。有効期間 30 日、残り 15 日を切ったら利用時に延長
+
+### 3.2 チェックイン
+
+| 項目 | 内容 |
+| --- | --- |
+| 映画.com URL | 必須。https・`eiga.com` 配下のみ、ポート・認証情報付きは拒否、クエリとハッシュは除去(作成時のみ、編集不可) |
+| 映画館名 | 必須、1〜120 字 |
+| 鑑賞日 | 必須、1900-01-01〜今日(JST)、既定は今日 |
+| 評価 | ★1〜5、任意 |
+| 感想 | 0〜2000 字、任意 |
+
+- 作成・編集・削除は本人のみ(他人は 403)。削除するとリアクションも消える
+- タイムライン(`GET /api/checkins`)は新しい順のカーソル式ページング(`createdAt` + `id` で同時刻も取りこぼさない、1〜50 件・既定 20)。`userId` 指定でその人の記録のみ
+- 各チェックインに投稿者・作品・絵文字別リアクション集計(自分が押したかの `mine` 付き)を含める。リアクションはページ分を 1 クエリで集計する
+
+### 3.3 映画情報(OGP)
+
+- `POST /api/movies/preview` とチェックイン作成時に取得し、`movies`(URL UNIQUE)にキャッシュ。TTL は `MOVIE_CACHE_TTL_SECONDS`(既定 7 日)。再取得に失敗したら古いキャッシュで続行
+- リダイレクトは自動で追わず、遷移先が映画.com であることを確かめて最大 3 回まで追う(SSRF 対策)
+- `HTMLRewriter` のストリーミングでパース。`og:title` の「 : 作品情報・キャスト・あらすじ - 映画.com」等の接尾辞は除去
+- `og:image` は https の URL だけ採用し、映画.com の「画像なし」プレースホルダーはポスター無しとして扱う
+
+### 3.4 リアクション
+
+- 絵文字 1 つ(`RGI_Emoji`。ZWJ 結合・肌色修飾・国旗も 1 つとして扱い、数字や `#` は拒否)
+- 同じ人×チェックイン×絵文字は 1 回まで(重複は無視)。もう一度押すと取り消し
+- ピッカーのプリセット: 👍 ❤️ 🎬 😂 😭 🔥 🤯 🍿(`src/shared/constants.ts`)
+
+### 3.5 横断的な仕組み
+
+- `/api/auth/*` と `/api/health` 以外は `requireUser` ミドルウェアでセッション必須(未認証は 401)
+- Hono の `csrf()` と `secureHeaders()`、API レスポンスは `Cache-Control: no-store`
+- レート制限(Workers Rate Limiting): 認証系 POST は IP 単位 10 回/60 秒、書き込み・OGP 取得はユーザー単位 30 回/60 秒。超過は 429
+- エラーは `{ error, code }` の JSON で返す
+
+## 4. API
+
+| メソッド・パス | 内容 |
+| --- | --- |
+| `GET /api/health` | 稼働確認 |
+| `GET /api/auth/config` | 招待コードが必要か |
+| `POST /api/auth/register/options` → `/verify` | 新規登録(パスキー作成) |
+| `POST /api/auth/login/options` → `/verify` | ログイン |
+| `DELETE /api/auth/session` | ログアウト |
+| `GET / PATCH /api/me` | 自分の情報・表示名変更 |
+| `GET /api/me/passkeys` | パスキー一覧 |
+| `POST /api/me/passkeys/options` → `/verify` | パスキー追加 |
+| `PATCH / DELETE /api/me/passkeys/:id` | 名前変更・削除 |
+| `GET /api/users/:id` | プロフィールとチェックイン数 |
+| `POST /api/movies/preview` | 映画.com の作品情報取得 |
+| `GET / POST /api/checkins` | タイムライン・投稿 |
+| `GET / PATCH / DELETE /api/checkins/:id` | 詳細・編集・削除 |
+| `POST /api/checkins/:id/reactions` | リアクション追加 |
+| `DELETE /api/checkins/:id/reactions/:emoji` | リアクション取り消し |
+
+## 5. データモデル(`src/server/db/schema.ts`)
+
+| テーブル | 内容 |
+| --- | --- |
+| `users` | 表示名 |
+| `passkeys` | credential ID(PK)・公開鍵(base64url)・カウンタ・transports・名前・最終使用日時 |
+| `auth_challenges` | WebAuthn のチャレンジ(5 分で失効、1 回で消費) |
+| `sessions` | トークンの SHA-256・有効期限 |
+| `movies` | 映画.com の作品キャッシュ(`url` UNIQUE) |
+| `checkins` | 映画館名・評価・感想・鑑賞日。`(created_at, id)` と `(user_id, created_at, id)` のインデックス |
+| `reactions` | `(checkin_id, user_id, emoji)` UNIQUE |
+
+- 日時はミリ秒 epoch、ID は `crypto.randomUUID()`
+- ユーザー削除でパスキー・セッション・チェックイン・リアクションをカスケード削除。`checkins → movies` は restrict
+
+## 6. 画面
+
+| パス | 画面 |
+| --- | --- |
+| `/login` | ログイン / 新規登録(タブ切替)。未対応ブラウザでは案内を表示 |
+| `/` | タイムライン(無限スクロール + 「もっと見る」) |
+| `/checkins/new` | チェックイン投稿(URL 入力後にプレビュー、★入力、鑑賞日) |
+| `/checkins/:id` | チェックイン詳細(作品のあらすじも表示) |
+| `/checkins/:id/edit` | 編集(本人のみ) |
+| `/users/:id` | ユーザーのプロフィールとチェックイン一覧 |
+| `/settings` | 表示名・パスキー管理 |
+
+- ログインが必要な画面は `_authed` レイアウトでまとめ、未ログインなら `/login?redirect=...` へ送る(戻り先は同一オリジンのパスのみ)
+- 既定はダークテーマ。アカウントメニューからライト / 端末に合わせるを選べる(`localStorage` に保存)
+
+## 7. 環境変数・バインディング(`wrangler.jsonc`)
+
+| 名前 | 種別 | 内容 |
+| --- | --- | --- |
+| `DB` | D1 | メイン DB |
+| `AUTH_RATE_LIMITER` / `WRITE_RATE_LIMITER` | Rate Limiting | 前述 |
+| `MOVIE_CACHE_TTL_SECONDS` | var | OGP キャッシュ TTL(秒) |
+| `REGISTRATION_CODE` | secret(任意) | 新規登録の招待コード |

@@ -1,36 +1,52 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# CinemaLog
 
-## Getting Started
+観た映画と映画館を記録して、みんなと感想を共有するチェックインサービス。
+映画.com の作品 URL から作品情報を取り込み、★評価・感想・絵文字リアクションで交流できます。ログインはパスキー。
 
-First, run the development server:
+- 仕様: [docs/specification.md](docs/specification.md)
+- スタック: Cloudflare Workers / Hono / React 19 + Vite + TanStack Router・Query / Tailwind CSS v4 + shadcn/ui / D1 + Drizzle / パスキー(SimpleWebAuthn)
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+## 開発
+
+```sh
+npm install
+cp .dev.vars.example .dev.vars   # 必要なら招待コードを設定
+npm run db:migrate:local         # ローカル D1 にマイグレーションを適用
+npm run dev                      # http://localhost:5173
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+パスキーは `localhost` では http でも使えます。
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+| コマンド | 内容 |
+| --- | --- |
+| `npm run dev` | 開発サーバー(Vite + Workers ランタイム) |
+| `npm run build` | クライアントと Worker をビルド |
+| `npm test` | サーバーのテスト(workerd + ローカル D1) |
+| `npm run typecheck` | 型チェック |
+| `npm run db:generate` | `src/server/db/schema.ts` からマイグレーションを生成 |
+| `npm run db:migrate:local` / `db:migrate:remote` | マイグレーション適用 |
+| `npm run deploy` | 本番マイグレーション → ビルド → デプロイ |
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+UI 部品の追加は `npx shadcn@latest add <component>`(生成先は `src/client/components/ui`)。
 
-## Learn More
+## 初回デプロイ
 
-To learn more about Next.js, take a look at the following resources:
+```sh
+npx wrangler d1 create cinemalog          # 出力された database_id を wrangler.jsonc に書く
+npx wrangler secret put REGISTRATION_CODE # 招待制にする場合のみ
+npm run deploy
+```
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+`main` への push では GitHub Actions が型チェック・テスト・ビルドの後にデプロイします
+(リポジトリの Secrets に `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` が必要)。
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## ディレクトリ
 
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```
+src/
+  client/   React SPA(routes/ がファイルベースルーティング、components/ui は shadcn/ui)
+  server/   Hono API(routes/、lib/、middleware/、db/)
+  shared/   クライアントとサーバーで共有する Zod スキーマ・型
+migrations/ D1 マイグレーション
+test/       テストのセットアップとヘルパー
+```
