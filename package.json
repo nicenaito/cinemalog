@@ -1,43 +1,66 @@
 {
   "name": "cinemalog",
-  "version": "0.1.0",
   "private": true,
+  "version": "0.2.0",
   "type": "module",
+  "sideEffects": [
+    "*.css"
+  ],
   "scripts": {
-    "dev": "XDG_CONFIG_HOME=.wrangler wrangler dev",
-    "build:client": "vite build",
-    "build": "npm run build:client && XDG_CONFIG_HOME=.wrangler wrangler deploy --dry-run --outdir dist/worker",
-    "deploy": "npm run build && XDG_CONFIG_HOME=.wrangler wrangler deploy",
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "deploy": "npm run db:migrate:remote && npm run build && wrangler deploy",
     "db:generate": "drizzle-kit generate",
-    "db:migrate:local": "XDG_CONFIG_HOME=.wrangler wrangler d1 migrations apply cinemalog --local",
-    "db:migrate:remote": "XDG_CONFIG_HOME=.wrangler wrangler d1 migrations apply cinemalog --remote",
-    "test": "npm run build:client && XDG_CONFIG_HOME=.wrangler vitest",
-    "typecheck": "tsc --noEmit"
+    "db:migrate:local": "wrangler d1 migrations apply cinemalog --local",
+    "db:migrate:remote": "wrangler d1 migrations apply cinemalog --remote"
   },
   "dependencies": {
-    "@better-auth/cli": "^1.3.0",
-    "@tanstack/react-query": "^5.83.0",
-    "@vitejs/plugin-react": "^4.6.0",
-    "better-auth": "^1.3.0",
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.1",
+    "@tanstack/react-query": "^5.101.4",
+    "@tanstack/react-router": "^1.170.25",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "cn": "^0.5.2",
     "drizzle-orm": "^0.45.2",
-    "hono": "^4.8.0",
-    "lucide-react": "^0.468.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "zod": "^3.25.0"
+    "hono": "^4.13.23",
+    "lucide-react": "^1.94.0",
+    "radix-ui": "^1.9.1",
+    "react": "^19.2.8",
+    "react-dom": "^19.2.8",
+    "sonner": "^2.0.8",
+    "tailwind-merge": "^3.7.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@cloudflare/vitest-pool-workers": "^0.8.0",
-    "@cloudflare/workers-types": "^4.20260601.0",
-    "@types/react": "^19.2.17",
-    "@types/react-dom": "^19.2.3",
-    "autoprefixer": "^10.4.20",
-    "drizzle-kit": "^0.31.5",
-    "postcss": "^8.4.49",
-    "tailwindcss": "^3.4.17",
-    "typescript": "^5.8.0",
-    "vite": "^6.0.0",
-    "vitest": "^3.2.0",
-    "wrangler": "^4.22.0"
+    "@cloudflare/vite-plugin": "^1.70.2",
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@cloudflare/workers-types": "^5.20260811.1",
+    "@tailwindcss/vite": "^4.3.5",
+    "@tanstack/router-plugin": "^1.168.29",
+    "@types/node": "^26.6.11",
+    "@types/react": "^19.2.18",
+    "@types/react-dom": "^19.2.4",
+    "@vitejs/plugin-react": "^6.0.5",
+    "drizzle-kit": "^0.31.11",
+    "tailwindcss": "^4.3.5",
+    "tw-animate-css": "^1.5.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.0",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.169.0"
+  },
+  "overrides": {
+    "@cloudflare/vitest-pool-workers": {
+      "wrangler": "$wrangler",
+      "miniflare": "5.20261102.0-beta",
+      "zod": "$zod"
+    },
+    "@esbuild-kit/core-utils": {
+      "esbuild": "^0.25.12"
+    }
   }
 }

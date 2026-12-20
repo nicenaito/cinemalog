@@ -1,9 +1,25 @@
 <!doctype html>
-<html lang="ja">
+<html lang="ja" class="dark">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Cinemalog</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="description" content="観た映画と映画館を記録して、仲間と感想を共有するチェックインサービス" />
+    <meta name="theme-color" content="#16120f" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <script>
+      // 描画前にテーマを当て、ライト表示のちらつきを防ぐ(hooks/useTheme.tsx と同じ規則)
+      (() => {
+        let theme = "dark";
+        try {
+          const stored = localStorage.getItem("cinemalog-theme");
+          if (stored === "dark" || stored === "light" || stored === "system") theme = stored;
+        } catch {}
+        if (theme === "system") theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        document.documentElement.classList.toggle("dark", theme === "dark");
+        document.documentElement.style.colorScheme = theme;
+      })();
+    </script>
+    <title>CinemaLog</title>
   </head>
   <body>
     <div id="root"></div>

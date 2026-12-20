@@ -1,18 +1,15 @@
-export type Env = {
+import type { AuthUser } from "./middleware/require-user";
+
+export type Bindings = {
   DB: D1Database;
-  ASSETS: Fetcher;
-  NOTIFICATION_QUEUE: Queue<NotificationMessage>;
-  // Cloudflare Rate Limiting binding（無料）。未設定環境（テスト等）では undefined。
-  RATE_LIMITER?: RateLimit;
-  APP_URL: string;
-  MOVIE_CACHE_TTL_SECONDS: string;
-  DISCORD_CLIENT_ID: string;
-  DISCORD_CLIENT_SECRET: string;
-  BETTER_AUTH_SECRET: string;
+  AUTH_RATE_LIMITER?: RateLimit;
+  WRITE_RATE_LIMITER?: RateLimit;
+  /** 設定されていれば新規登録にこの招待コードを要求する */
+  REGISTRATION_CODE?: string;
+  MOVIE_CACHE_TTL_SECONDS?: string;
 };
 
-export type NotificationMessage = {
-  outboxId: string;
-  checkinId: string;
-  groupId: string;
+export type Env = {
+  Bindings: Bindings;
+  Variables: { user: AuthUser };
 };

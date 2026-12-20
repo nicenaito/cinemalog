@@ -1,63 +1,52 @@
 import { Hono } from "hono";
-import { createAuth } from "./auth";
-import { createDb } from "./db/client";
+import { csrf } from "hono/csrf";
+import { HTTPException } from "hono/http-exception";
+import { secureHeaders } from "hono/secure-headers";
+import type { ApiErrorBody } from "../shared/types";
 import type { Env } from "./env";
-import { jsonError } from "./lib/http";
-import { checkinsRoute } from "./routes/checkins";
-import { commentsRoute } from "./routes/comments";
-import { groupsRoute } from "./routes/groups";
-import { moviesRoute } from "./routes/movies";
-import { reactionsRoute } from "./routes/reactions";
-import type { AppDb, SessionUser } from "./types";
+import { ApiError } from "./lib/http";
+import { requireUser } from "./middleware/require-user";
+import { authRoutes } from "./routes/auth";
+import { checkinRoutes } from "./routes/checkins";
+import { meRoutes } from "./routes/me";
+import { movieRoutes } from "./routes/movies";
+import { userRoutes } from "./routes/users";
 
-type Variables = {
-  userId: string;
-  user: SessionUser;
-  db: AppDb;
-};
+export const app = new Hono<Env>();
 
-// SPAと同一オリジンで配信するためCORSは不要。credentials付きの
-// オリジン反射は攻撃面になるため設定しない。
+app.use(
+  "/api/*",
+  secureHeaders({
+    xFrameOptions: "DENY",
+    referrerPolicy: "strict-origin-when-cross-origin",
+    contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
+  }),
+);
+app.use("/api/*", csrf());
+app.use("/api/*", async (c, next) => {
+  await next();
+  c.header("Cache-Control", "no-store");
+});
 
-export function createApi() {
-  const app = new Hono<{ Bindings: Env; Variables: Variables }>().basePath("/api");
+app.get("/api/health", (c) => c.json({ ok: true }));
+app.route("/api", authRoutes);
+app.use("/api/*", requireUser);
+app.route("/api", meRoutes);
+app.route("/api", userRoutes);
+app.route("/api", movieRoutes);
+app.route("/api", checkinRoutes);
 
-  app.use("*", async (c, next) => {
-    c.set("db", createDb(c.env.DB));
-    await next();
-  });
+app.notFound((c) => c.json<ApiErrorBody>({ error: "見つかりませんでした", code: "not_found" }, 404));
 
-  app.on(["GET", "POST"], "/auth/*", async (c) => {
-    const auth = createAuth(c.env, c.get("db"));
-    return auth.handler(c.req.raw);
-  });
+app.onError((error, c) => {
+  if (error instanceof ApiError) {
+    return c.json<ApiErrorBody>({ error: error.message, code: error.code }, error.status);
+  }
+  if (error instanceof HTTPException) {
+    return c.json<ApiErrorBody>({ error: error.message || "リクエストが正しくありません", code: "http_error" }, error.status);
+  }
+  console.error(JSON.stringify({ event: "unhandled_error", method: c.req.method, path: c.req.path, error: String(error) }));
+  return c.json<ApiErrorBody>({ error: "サーバーでエラーが発生しました", code: "internal_error" }, 500);
+});
 
-  app.use("*", async (c, next) => {
-    if (c.req.path.startsWith("/api/auth/")) return next();
-    const auth = createAuth(c.env, c.get("db"));
-    const session = await auth.api.getSession({ headers: c.req.raw.headers });
-    if (!session?.user?.id) return c.json({ error: "Unauthorized" }, 401);
-    c.set("userId", session.user.id);
-    c.set("user", {
-      id: session.user.id,
-      name: session.user.name,
-      image: session.user.image ?? null
-    });
-    await next();
-  });
-
-  app.get("/me", (c) => c.json({ user: c.get("user") }));
-
-  app.route("/groups", groupsRoute);
-  app.route("/movies", moviesRoute);
-  app.route("/checkins", checkinsRoute);
-  app.route("/comments", commentsRoute);
-  app.route("/reactions", reactionsRoute);
-
-  app.onError((error, c) => {
-    const { status, body } = jsonError(error, c.req.method, c.req.path);
-    return c.json(body, status as 500);
-  });
-
-  return app;
-}
+export default app;
