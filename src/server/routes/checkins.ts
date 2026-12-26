@@ -55,7 +55,9 @@ checkinRoutes.patch("/checkins/:id", async (c) => {
 });
 
 checkinRoutes.delete("/checkins/:id", async (c) => {
-  await deleteCheckin(createDb(c.env.DB), { userId: c.get("user").id, checkinId: c.req.param("id") });
+  const userId = c.get("user").id;
+  await enforceRateLimit(c.env.WRITE_RATE_LIMITER, `write:${userId}`);
+  await deleteCheckin(createDb(c.env.DB), { userId, checkinId: c.req.param("id") });
   return c.body(null, 204);
 });
 
@@ -67,6 +69,8 @@ checkinRoutes.post("/checkins/:id/reactions", async (c) => {
 });
 
 checkinRoutes.delete("/checkins/:id/reactions/:emoji", async (c) => {
+  const userId = c.get("user").id;
+  await enforceRateLimit(c.env.WRITE_RATE_LIMITER, `write:${userId}`);
   const emoji = parseWith(emojiSchema, c.req.param("emoji"));
-  return c.json(await removeReaction(createDb(c.env.DB), { userId: c.get("user").id, checkinId: c.req.param("id"), emoji }));
+  return c.json(await removeReaction(createDb(c.env.DB), { userId, checkinId: c.req.param("id"), emoji }));
 });

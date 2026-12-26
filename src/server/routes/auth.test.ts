@@ -1,7 +1,9 @@
+import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/server";
 import { env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
-import { clearDatabase, createDb, createSignedInUser } from "../../../test/helpers";
+import { clearDatabase, createDb, createSignedInUser, createTestSession } from "../../../test/helpers";
+import { createWebAuthnAuthenticator } from "../../../test/webauthn-authenticator";
 import { authChallenges, sessions } from "../db/schema";
 import app from "../index";
 import { SESSION_RENEW_THRESHOLD_MS } from "../lib/session";
@@ -137,4 +139,43 @@ describe("セッション", () => {
     expect(await db.select().from(sessions)).toHaveLength(0);
     expect((await app.request("/api/me", { headers: { Cookie: cookie } }, env)).status).toBe(401);
   });
+});
+
+it("Web ログイン時に全ユーザーの期限切れセッションを掃除する", async () => {
+  const origin = "http://localhost";
+  const authenticator = await createWebAuthnAuthenticator();
+  const registration = await app.request("/api/auth/register/options", json({ displayName: "映画好き" }, freshIp()), env);
+  expect(registration.status).toBe(200);
+  const registrationCookie = registration.headers.getSetCookie()[0]!.split(";")[0]!;
+  const registrationOptions = await registration.json<PublicKeyCredentialCreationOptionsJSON>();
+  const registered = await app.request("/api/auth/register/verify", json({
+    response: await authenticator.register(registrationOptions, origin),
+  }, { Cookie: registrationCookie, ...freshIp() }), env);
+  expect(registered.status).toBe(201);
+  const { id: userId } = await registered.json<{ id: string }>();
+  const [existingSession] = await db.select().from(sessions).where(eq(sessions.userId, userId));
+  const other = await createSignedInUser(db, "別のユーザー");
+  const [otherSession] = await db.select().from(sessions).where(eq(sessions.userId, other.user.id));
+  const past = new Date(Date.now() - 1000);
+  await createTestSession(db, userId, past);
+  await createTestSession(db, other.user.id, past);
+
+  const login = await app.request("/api/auth/login/options", json({}, freshIp()), env);
+  expect(login.status).toBe(200);
+  const loginCookie = login.headers.getSetCookie()[0]!.split(";")[0]!;
+  const loginOptions = await login.json<PublicKeyCredentialRequestOptionsJSON>();
+  const loggedIn = await app.request("/api/auth/login/verify", json({
+    response: await authenticator.authenticate(loginOptions, origin),
+  }, { Cookie: loginCookie, ...freshIp() }), env);
+  expect(loggedIn.status).toBe(200);
+
+  const newSessionCookie = loggedIn.headers.getSetCookie().find((cookie) => cookie.startsWith("cl_session="));
+  expect(newSessionCookie).toBeDefined();
+  const sessionRows = await db.select().from(sessions);
+  expect(sessionRows).toHaveLength(3);
+  expect(sessionRows).toEqual(expect.arrayContaining([existingSession, otherSession]));
+  expect(sessionRows.every((row) => row.expiresAt.getTime() > Date.now())).toBe(true);
+  const response = await app.request("/api/me", { headers: { Cookie: newSessionCookie!.split(";")[0]! } }, env);
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({ id: userId });
 });

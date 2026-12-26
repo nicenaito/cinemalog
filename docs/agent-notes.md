@@ -150,3 +150,27 @@ Codex / Antigravity は、委任された作業の完了時にここへ追記す
 - `src/server/v1/me.test.ts` に 1 件追加。v1 のパスキー追加検証に `challengeId` を含めないと `400 invalid_request` を返すことを確認。
 - `src/server/lib/app-origins.ts` で iOS アプリ ID をトリムした後に `Set` で重複排除した。`src/server/lib/app-origins.test.ts` に、重複排除と最初の出現順を確認するテストを 1 件追加。
 - `npm run typecheck` は成功。`npm test` は 9 ファイル・107 件すべて成功（今回追加 4 件、既存 Web テスト 3 ファイル・51 件は無修正）。
+
+## 2026-12-26 書き込み制限拡大・退会機能の仕様書・設計書更新(担当: Antigravity)
+
+- 依頼内容: Sonnet(`architect`)の決定済み設計（`/private/tmp/claude-501/s/497568544842/scratchpad/design.md`）の「5. 文書更新」に従い、`docs/specification.md` と `docs/mobile-api-design.md` を更新する（`docs/api/openapi.json` やアプリコードは未変更）。
+- 変更したファイル:
+  - `docs/specification.md`（§3.1 退会、§3.5 書き込みレート制限対象、§4 `DELETE /api/me`、§4.1 エンドポイント数 22→23 と 2026-12-26 の例外 2 点、§5 退会時に消えるもの・残るもの、§6 設定画面の退会 UI を更新）
+  - `docs/mobile-api-design.md`（冒頭の最終更新・案内、§1.2・§5.6・§9.1 へ Web 変更点が `429` 追加と `DELETE /api/me` 新設の 2 点のみである旨を補足、§2.5・§6.1 のレート制限表、§6.3 エンドポイント一覧を全 23 本へ更新、§6.4 各エンドポイント詳細に `DELETE /api/v1/me` と追加 7 操作の `WRITE_RATE_LIMITER` / `429 rate_limited` を反映、新 §13「2026-12-26 追加決定」を追記）
+  - `docs/agent-notes.md`（本完了報告を末尾に追記）
+- 実行した検証と結果:
+  - `git diff` による差分確認および `git diff --check` / `git diff --stat` を実施（ドキュメントのみの更新で実装は後工程のため、`npm run typecheck`・`npm test`・`npm run build` は未実行）。
+- 未確認事項・残課題:
+  - 設計上の疑問点はなし。実装・テスト・`npm run openapi:generate` による `docs/api/openapi.json` 再生成は後工程（Codex）の担当。
+  - なお、`docs/mobile-api-design.md` の §5.4（`services/me.ts` の関数一覧）や §8（変更対象ファイル一覧）は「5. 文書更新」の指定外のため初版記述のまま据え置き、追加内容は §13 に記載した。
+
+## 2026-12-26 書き込み制限・退会・期限切れ Web セッション掃除の実装（担当 Codex）
+
+- Web と v1 の対象 8 操作に共通の `write:<userId>` 制限を適用した。パスキー追加の検証は、制限超過時に JSON の解析やチャレンジの消費に進まない。
+- `DELETE /api/me` と `DELETE /api/v1/me` を実装した。チャレンジとユーザーを同じ D1 バッチで削除し、関連データと全端末の認証情報は外部キーで連鎖削除する。Web の 204 応答は認証時に延長されたセッション Cookie を取り除き、セッションとチャレンジの Cookie を失効させる。
+- 設定画面に「退会」カードを追加した。確認欄の前後の空白を除いて「退会」と一致した場合に実行できる。成功後はクエリキャッシュを消去して `/login` へ移動し、トーストを表示する。
+- Web のセッション作成時に、全ユーザーの期限切れセッションを新規セッションの作成と同じ D1 バッチで削除する。
+- `npm run openapi:generate` と `npm run build` は成功。生成した OpenAPI と実装から得た定義の一致もテストで確認した。
+- 全体統括（Opus）の許可を得て、`src/server/v1/openapi.test.ts` の操作総数と一意な `operationId` 数の期待値を、退会 API 追加後の 23 件に更新した。その後、`npm run typecheck` と `npm test` を並行実行し、両方成功した。テストは 10 ファイル 135 件がすべて成功した（追加 28 件を含む）。
+- 429 時の業務データとチャレンジの保持はテスト済み。認証は制限判定より先に実行されるため、更新時期に達した Web セッションの延長や v1 トークンの最終利用時刻の記録は、429 を返す場合にも発生しうる。
+- 退会画面のブラウザー操作と独立レビューは未確認。

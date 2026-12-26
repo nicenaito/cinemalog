@@ -41,9 +41,13 @@ export function setChallengeCookie(c: Context<Env>, id: string) {
 
 export function takeChallengeCookie(c: Context<Env>): string {
   const id = getCookie(c, CHALLENGE_COOKIE);
-  deleteCookie(c, CHALLENGE_COOKIE, { path: "/api", secure: isSecureRequest(c) });
+  clearChallengeCookie(c);
   if (!id) throw new ApiError(400, "操作の有効期限が切れました。もう一度やり直してください", "challenge_expired");
   return id;
+}
+
+export function clearChallengeCookie(c: Context<Env>) {
+  deleteCookie(c, CHALLENGE_COOKIE, { path: "/api", secure: isSecureRequest(c) });
 }
 
 const registerOptionsInput = z.object({

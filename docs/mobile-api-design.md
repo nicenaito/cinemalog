@@ -1,10 +1,10 @@
 # CinemaLog モバイルアプリ向けサーバー API v1 設計書
 
-最終更新: 2026-12-21  
+最終更新: 2026-12-26  
 ステータス: 設計書（確定: architect 設計判断の清書・外部仕様原文確認・残論点決定済み）  
 設計判断元: `.agent-input/mobile-api-architect.md`（Sonnet / architect、2026-12-21）
 
-本書は、Sonnet（`architect`）が決定したモバイルアプリ向けサーバー API v1 の設計判断を、実装者（Codex）がそのまま実装できる粒度でまとめた設計書である。外部仕様について公式原文で確認した事項は該当箇所に根拠 URL と確認結果を記載し、原文確認・現行コード照合・実装中に追加決定した 6 点は本文へ反映のうえ第 12 節「決定事項（2026-12-21 architect）」に記録している。
+本書は、Sonnet（`architect`）が決定したモバイルアプリ向けサーバー API v1 の設計判断を、実装者（Codex）がそのまま実装できる粒度でまとめた設計書である。外部仕様について公式原文で確認した事項は該当箇所に根拠 URL と確認結果を記載し、原文確認・現行コード照合・実装中に追加決定した 6 点は本文へ反映のうえ第 12 節「決定事項（2026-12-21 architect）」に記録している。また、2026-12-26 に追加決定された書き込みレート制限の拡大、退会 API（`DELETE /api/me`・`DELETE /api/v1/me`）、期限切れ Web セッションの掃除を本文へ反映のうえ第 13 節「2026-12-26 追加決定」に記録している。
 
 ---
 
@@ -22,7 +22,7 @@ CinemaLog のネイティブモバイルアプリ（iOS: Swift、Android: Kotlin
 | アプリ形態 | iOS（Swift）と Android（Kotlin）のネイティブアプリを別々に開発する。アプリ本体は別リポジトリで後から作成する |
 | 今回の対応範囲 | **サーバー側 API まで**（`/api/v1/*`、`/.well-known/*`、OpenAPI 仕様生成、関連テスト・ドキュメント） |
 | 公開ドメイン | `workers.dev` のまま運用する（`cinemalog.<サブドメイン>.workers.dev`。サブドメイン名は未確定） |
-| 機能範囲 | **現行 Web と同じ機能**。新機能は追加しない |
+| 機能範囲 | **現行 Web と同じ機能**。初版では新機能を追加しない方針とした（後続の 2026-12-26 追加決定で、Web・v1 双方への書き込み系 `429` レート制限追加と退会 `DELETE /api/me`・`DELETE /api/v1/me` の新設の 2 点のみ追加。第 13 節参照） |
 
 ### 1.3 設計判断サマリ
 
@@ -292,7 +292,7 @@ app.route("/api", checkinRoutes);
 - **エラーハンドリング**: `v1App` 内でスローされた `ApiError` や `HTTPException` は `app.onError`（および `v1App` 単独呼び出しにも耐える場合は共通のエラーハンドラ）で `{ error, code }` の JSON に変換する。
 - **レート制限**: 新規バインディングは作らず既存 2 バインディングを利用する。
   - **認証系 POST**（`/api/v1/auth/register/options`, `/register/verify`, `/login/options`, `/login/verify`）: `AUTH_RATE_LIMITER` をキー `auth:v1:<IP>` で適用（Web の `auth:<IP>` と別枠、上限は同じ 10 回 / 60 秒）。
-  - **書き込み・OGP 取得系**（`POST /movies/preview`, `POST /checkins`, `PATCH /checkins/{id}`, `POST /checkins/{id}/reactions`）: `WRITE_RATE_LIMITER` をキー `write:<userId>` で適用（Web と合算で 30 回 / 60 秒）。
+  - **書き込み・OGP 取得系**（`PATCH /me`, `DELETE /me`, `POST /me/passkeys/options`, `POST /me/passkeys/verify`, `PATCH /me/passkeys/{id}`, `DELETE /me/passkeys/{id}`, `POST /movies/preview`, `POST /checkins`, `PATCH /checkins/{id}`, `DELETE /checkins/{id}`, `POST /checkins/{id}/reactions`, `DELETE /checkins/{id}/reactions/{emoji}`）: `WRITE_RATE_LIMITER` をキー `write:<userId>` で適用（Web と合算で 30 回 / 60 秒）。`GET` 系とログアウト（`DELETE /auth/session`）は対象外。
   - CGNAT 環境で複数ユーザーが IP を共有する可能性があるため、運用開始後に `rate_limited` のログを観測し、必要があれば上限やキー方針を調整する。
 
 ---
@@ -628,7 +628,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 ### 5.6 Web 既存ルートの整理
 
 - `src/server/routes/auth.ts`、`src/server/routes/me.ts`、`src/server/routes/checkins.ts` を上記サービス呼び出しへ切り替える。
-- Web 側の URL・リクエスト・レスポンス・ステータスコード・エラーコード・Cookie 仕様・レート制限キー（`auth:<IP>` / `write:<userId>`）は**一切変えない**。既存テスト（`auth.test.ts` / `me.test.ts` / `checkins.test.ts`）が無修正でそのまま通ることを保証する。
+- v1 初版導入時点では Web 側の URL・リクエスト・レスポンス・ステータスコード・エラーコード・Cookie 仕様・レート制限キー（`auth:<IP>` / `write:<userId>`）は**一切変えない**方針とした。後続の 2026-12-26 追加決定による Web 側への変更点は、書き込み系ルートへの `429 rate_limited` 追加と退会 `DELETE /api/me` の新設の **2 点のみ**であり（第 13 節参照）、既存テスト（`auth.test.ts` / `me.test.ts` / `checkins.test.ts`）が無修正でそのまま通ることは維持する。
 
 ---
 
@@ -674,7 +674,9 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 | 対象エンドポイント | バインディング | キー | 上限 |
 |---|---|---|---|
 | `POST /api/v1/auth/register/options`<br>`POST /api/v1/auth/register/verify`<br>`POST /api/v1/auth/login/options`<br>`POST /api/v1/auth/login/verify` | `AUTH_RATE_LIMITER` | `auth:v1:<cf-connecting-ip ?? "unknown">` | 10 回 / 60 秒（Web の `auth:<IP>` と別枠） |
-| `POST /api/v1/movies/preview`<br>`POST /api/v1/checkins`<br>`PATCH /api/v1/checkins/{id}`<br>`POST /api/v1/checkins/{id}/reactions` | `WRITE_RATE_LIMITER` | `write:<userId>` | 30 回 / 60 秒（Web と合算） |
+| `PATCH /api/v1/me`<br>`DELETE /api/v1/me`<br>`POST /api/v1/me/passkeys/options`<br>`POST /api/v1/me/passkeys/verify`<br>`PATCH /api/v1/me/passkeys/{id}`<br>`DELETE /api/v1/me/passkeys/{id}`<br>`POST /api/v1/movies/preview`<br>`POST /api/v1/checkins`<br>`PATCH /api/v1/checkins/{id}`<br>`DELETE /api/v1/checkins/{id}`<br>`POST /api/v1/checkins/{id}/reactions`<br>`DELETE /api/v1/checkins/{id}/reactions/{emoji}` | `WRITE_RATE_LIMITER` | `write:<userId>` | 30 回 / 60 秒（Web と合算） |
+
+※ `GET` 系およびログアウト（`DELETE /api/v1/auth/session`）は対象外。
 
 ### 6.2 共通レスポンススキーマ
 
@@ -744,7 +746,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 { items: Checkin[]; nextCursor: string | null }
 ```
 
-### 6.3 エンドポイント一覧（全 22 本）
+### 6.3 エンドポイント一覧（全 23 本）
 
 | # | メソッド | パス（`/api/v1` 配下） | 認証 | レート制限 | 概要 |
 |---|---|---|---|---|---|
@@ -755,21 +757,22 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 | 5 | `POST` | `/auth/login/verify` | 不要 | `auth:v1:<IP>` | ログイン検証・トークン発行 |
 | 6 | `DELETE` | `/auth/session` | Bearer | なし | 現在のトークン失効（ログアウト） |
 | 7 | `GET` | `/me` | Bearer | なし | 自分の情報取得 |
-| 8 | `PATCH` | `/me` | Bearer | なし | 表示名変更 |
-| 9 | `GET` | `/me/passkeys` | Bearer | なし | 自分のパスキー一覧 |
-| 10 | `POST` | `/me/passkeys/options` | Bearer | なし | パスキー追加用オプション生成 |
-| 11 | `POST` | `/me/passkeys/verify` | Bearer | なし | パスキー追加検証・保存 |
-| 12 | `PATCH` | `/me/passkeys/{id}` | Bearer | なし | パスキー名変更 |
-| 13 | `DELETE` | `/me/passkeys/{id}` | Bearer | なし | パスキー削除（最後の 1 つは 409） |
-| 14 | `GET` | `/users/{id}` | Bearer | なし | ユーザープロフィールとチェックイン数 |
-| 15 | `POST` | `/movies/preview` | Bearer | `write:<userId>` | 映画.com 作品情報（OGP）取得 |
-| 16 | `GET` | `/checkins` | Bearer | なし | タイムライン一覧（カーソル、`userId` 絞り込み可） |
-| 17 | `POST` | `/checkins` | Bearer | `write:<userId>` | チェックイン投稿 |
-| 18 | `GET` | `/checkins/{id}` | Bearer | なし | チェックイン詳細 |
-| 19 | `PATCH` | `/checkins/{id}` | Bearer | `write:<userId>` | チェックイン編集（本人のみ） |
-| 20 | `DELETE` | `/checkins/{id}` | Bearer | なし | チェックイン削除（本人のみ） |
-| 21 | `POST` | `/checkins/{id}/reactions` | Bearer | `write:<userId>` | リアクション追加（冪等） |
-| 22 | `DELETE` | `/checkins/{id}/reactions/{emoji}` | Bearer | なし | リアクション取り消し |
+| 8 | `PATCH` | `/me` | Bearer | `write:<userId>` | 表示名変更 |
+| 9 | `DELETE` | `/me` | Bearer | `write:<userId>` | 退会（アカウント削除） |
+| 10 | `GET` | `/me/passkeys` | Bearer | なし | 自分のパスキー一覧 |
+| 11 | `POST` | `/me/passkeys/options` | Bearer | `write:<userId>` | パスキー追加用オプション生成 |
+| 12 | `POST` | `/me/passkeys/verify` | Bearer | `write:<userId>` | パスキー追加検証・保存 |
+| 13 | `PATCH` | `/me/passkeys/{id}` | Bearer | `write:<userId>` | パスキー名変更 |
+| 14 | `DELETE` | `/me/passkeys/{id}` | Bearer | `write:<userId>` | パスキー削除（最後の 1 つは 409） |
+| 15 | `GET` | `/users/{id}` | Bearer | なし | ユーザープロフィールとチェックイン数 |
+| 16 | `POST` | `/movies/preview` | Bearer | `write:<userId>` | 映画.com 作品情報（OGP）取得 |
+| 17 | `GET` | `/checkins` | Bearer | なし | タイムライン一覧（カーソル、`userId` 絞り込み可） |
+| 18 | `POST` | `/checkins` | Bearer | `write:<userId>` | チェックイン投稿 |
+| 19 | `GET` | `/checkins/{id}` | Bearer | なし | チェックイン詳細 |
+| 20 | `PATCH` | `/checkins/{id}` | Bearer | `write:<userId>` | チェックイン編集（本人のみ） |
+| 21 | `DELETE` | `/checkins/{id}` | Bearer | `write:<userId>` | チェックイン削除（本人のみ） |
+| 22 | `POST` | `/checkins/{id}/reactions` | Bearer | `write:<userId>` | リアクション追加（冪等） |
+| 23 | `DELETE` | `/checkins/{id}/reactions/{emoji}` | Bearer | `write:<userId>` | リアクション取り消し |
 
 ### 6.4 各エンドポイント詳細
 
@@ -851,27 +854,35 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 - エラー: `401 unauthenticated`
 
 ##### 8. `PATCH /api/v1/me`
-- 認証: Bearer 必須
+- 認証: Bearer 必須 / レート制限: `WRITE_RATE_LIMITER` (`write:<userId>`)
 - リクエストボディ: `{ "displayName": displayNameSchema }`（trim、1〜40 文字）
 - 処理: `updateDisplayName(db, user, displayName)`
 - レスポンス (`200 OK`): 更新後の `Me`
-- エラー: `400 invalid_request`, `401 unauthenticated`
+- エラー: `400 invalid_request`, `401 unauthenticated`, `429 rate_limited`
 
-##### 9. `GET /api/v1/me/passkeys`
+##### 9. `DELETE /api/v1/me`
+- 認証: Bearer 必須 / レート制限: `WRITE_RATE_LIMITER` (`write:<userId>`)
+- OpenAPI `operationId`: `deleteMe`
+- リクエストボディ: なし
+- 処理: `deleteAccount(db, user.id)`（`db.batch` で `auth_challenges`（`userId` 一致）と `users` を削除。パスキー・セッション・アプリトークン・チェックイン・リアクションは FK cascade 削除。構造化ログに `event: "account_deleted"` を出力）
+- レスポンス: `204 No Content`（ボディなし）。全端末の Web セッションおよびアプリトークンが失効する（以降の呼び出しは `401 unauthenticated`）
+- エラー: `401 unauthenticated`, `429 rate_limited`
+
+##### 10. `GET /api/v1/me/passkeys`
 - 認証: Bearer 必須
 - 処理: `listPasskeys(db, user.id)`
 - レスポンス (`200 OK`): `{ "items": Passkey[] }`（`publicKey` は返さない）
 - エラー: `401 unauthenticated`
 
-##### 10. `POST /api/v1/me/passkeys/options`
-- 認証: Bearer 必須
+##### 11. `POST /api/v1/me/passkeys/options`
+- 認証: Bearer 必須 / レート制限: `WRITE_RATE_LIMITER` (`write:<userId>`)
 - リクエストボディ: サーバーはボディを読まない（OpenAPI には空オブジェクト `{}` のボディを任意 `required: false` で記載）
 - 処理: `startRegistration(db, resolveAppRelyingParty(c), { userId: user.id, userName: user.displayName })`（`displayName` なし＝パスキー追加用チャレンジ、既存パスキーを `excludeCredentials` に設定）
 - レスポンス (`200 OK`): `{ "challengeId": string, "options": object }`
-- エラー: `401 unauthenticated`
+- エラー: `401 unauthenticated`, `429 rate_limited`
 
-##### 11. `POST /api/v1/me/passkeys/verify`
-- 認証: Bearer 必須
+##### 12. `POST /api/v1/me/passkeys/verify`
+- 認証: Bearer 必須 / レート制限: `WRITE_RATE_LIMITER` (`write:<userId>`)
 - リクエストボディ:
   - `challengeId`: `string`（必須、min 1, max 100）
   - `response`: `RegistrationResponseJSON`（`registrationResponseSchema` を共有）
@@ -891,34 +902,34 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
     "lastUsedAt": null
   }
   ```
-- エラー: `400 invalid_request`, `400 challenge_expired`, `400 registration_failed`, `401 unauthenticated`
+- エラー: `400 invalid_request`, `400 challenge_expired`, `400 registration_failed`, `401 unauthenticated`, `429 rate_limited`
 
-##### 12. `PATCH /api/v1/me/passkeys/{id}`
-- 認証: Bearer 必須
+##### 13. `PATCH /api/v1/me/passkeys/{id}`
+- 認証: Bearer 必須 / レート制限: `WRITE_RATE_LIMITER` (`write:<userId>`)
 - パスパラメータ: `id`（パスキー credential ID）
 - リクエストボディ: `{ "name": string }`（trim、1〜40 文字）
 - 処理: `renamePasskey(db, user.id, id, name)`
 - レスポンス: `204 No Content`
-- エラー: `400 invalid_request`, `401 unauthenticated`, `404 not_found`（不存在・他人所有）
+- エラー: `400 invalid_request`, `401 unauthenticated`, `404 not_found`（不存在・他人所有）, `429 rate_limited`
 
-##### 13. `DELETE /api/v1/me/passkeys/{id}`
-- 認証: Bearer 必須
+##### 14. `DELETE /api/v1/me/passkeys/{id}`
+- 認証: Bearer 必須 / レート制限: `WRITE_RATE_LIMITER` (`write:<userId>`)
 - パスパラメータ: `id`（パスキー credential ID）
 - 処理: `deletePasskey(db, user.id, id)`（最後の 1 つは削除不可）
 - レスポンス: `204 No Content`
-- エラー: `401 unauthenticated`, `404 not_found`（不存在・他人所有）, `409 last_passkey`
+- エラー: `401 unauthenticated`, `404 not_found`（不存在・他人所有）, `409 last_passkey`, `429 rate_limited`
 
 ---
 
 #### ユーザー・映画情報系（`src/server/v1/routes/users.ts`, `movies.ts`）
 
-##### 14. `GET /api/v1/users/{id}`
+##### 15. `GET /api/v1/users/{id}`
 - 認証: Bearer 必須
 - パスパラメータ: `id`（ユーザー ID）
 - レスポンス (`200 OK`): `UserProfile`（`{ id, displayName, createdAt, checkinCount }`）
 - エラー: `401 unauthenticated`, `404 not_found`
 
-##### 15. `POST /api/v1/movies/preview`
+##### 16. `POST /api/v1/movies/preview`
 - 認証: Bearer 必須 / レート制限: `WRITE_RATE_LIMITER` (`write:<userId>`)
 - リクエストボディ: `{ "url": movieUrlSchema }`（https・`eiga.com` 配下のみ、ポート・認証情報不可、クエリ・ハッシュ除去）
 - 処理: `getOrFetchMovie(db, url, c.env.MOVIE_CACHE_TTL_SECONDS)`
@@ -929,7 +940,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 
 #### チェックイン・リアクション系（`src/server/v1/routes/checkins.ts`）
 
-##### 16. `GET /api/v1/checkins`
+##### 17. `GET /api/v1/checkins`
 - 認証: Bearer 必須
 - クエリパラメータ:
   - `cursor`: `string`（任意、max 400）
@@ -939,7 +950,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 - レスポンス (`200 OK`): `CheckinPage`（`{ items: Checkin[], nextCursor: string | null }`）
 - エラー: `400 invalid_request`, `401 unauthenticated`
 
-##### 17. `POST /api/v1/checkins`
+##### 18. `POST /api/v1/checkins`
 - 認証: Bearer 必須 / レート制限: `WRITE_RATE_LIMITER` (`write:<userId>`)
 - リクエストボディ（`checkinInputSchema` を再利用）:
   - `movieUrl`: `movieUrlSchema`（必須）
@@ -951,14 +962,14 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 - レスポンス (`201 Created`): `Checkin`
 - エラー: `400 invalid_request`, `401 unauthenticated`, `422 ogp_failed`, `429 rate_limited`
 
-##### 18. `GET /api/v1/checkins/{id}`
+##### 19. `GET /api/v1/checkins/{id}`
 - 認証: Bearer 必須
 - パスパラメータ: `id`（チェックイン ID）
 - 処理: `getCheckin(db, id, user.id)`
 - レスポンス (`200 OK`): `Checkin`
 - エラー: `401 unauthenticated`, `404 not_found`
 
-##### 19. `PATCH /api/v1/checkins/{id}`
+##### 20. `PATCH /api/v1/checkins/{id}`
 - 認証: Bearer 必須・本人のみ / レート制限: `WRITE_RATE_LIMITER` (`write:<userId>`)
 - パスパラメータ: `id`（チェックイン ID）
 - リクエストボディ（`checkinUpdateSchema` を再利用。`movieUrl` は編集不可）:
@@ -970,14 +981,14 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 - レスポンス (`200 OK`): 更新後の `Checkin`
 - エラー: `400 invalid_request`, `401 unauthenticated`, `403 forbidden`, `404 not_found`, `429 rate_limited`
 
-##### 20. `DELETE /api/v1/checkins/{id}`
-- 認証: Bearer 必須・本人のみ
+##### 21. `DELETE /api/v1/checkins/{id}`
+- 認証: Bearer 必須・本人のみ / レート制限: `WRITE_RATE_LIMITER` (`write:<userId>`)
 - パスパラメータ: `id`（チェックイン ID）
 - 処理: `deleteCheckin(db, { userId: user.id, checkinId: id })`（紐づくリアクションもカスケード削除）
 - レスポンス: `204 No Content`
-- エラー: `401 unauthenticated`, `403 forbidden`, `404 not_found`
+- エラー: `401 unauthenticated`, `403 forbidden`, `404 not_found`, `429 rate_limited`
 
-##### 21. `POST /api/v1/checkins/{id}/reactions`
+##### 22. `POST /api/v1/checkins/{id}/reactions`
 - 認証: Bearer 必須 / レート制限: `WRITE_RATE_LIMITER` (`write:<userId>`)
 - パスパラメータ: `id`（チェックイン ID）
 - リクエストボディ（`reactionInputSchema` を再利用）:
@@ -986,14 +997,14 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 - レスポンス (`200 OK`): `{ "reactions": ReactionSummary[] }`
 - エラー: `400 invalid_request`, `401 unauthenticated`, `404 not_found`, `429 rate_limited`
 
-##### 22. `DELETE /api/v1/checkins/{id}/reactions/{emoji}`
-- 認証: Bearer 必須
+##### 23. `DELETE /api/v1/checkins/{id}/reactions/{emoji}`
+- 認証: Bearer 必須 / レート制限: `WRITE_RATE_LIMITER` (`write:<userId>`)
 - パスパラメータ:
   - `id`: チェックイン ID
   - `emoji`: 絵文字 1 文字（URL パスでは UTF-8 パーセントエンコードして送信。Hono がデコードした値を `emojiSchema` で検証）
 - 処理: `removeReaction(db, { userId: user.id, checkinId: id, emoji })`
 - レスポンス (`200 OK`): `{ "reactions": ReactionSummary[] }`
-- エラー: `400 invalid_request`, `401 unauthenticated`, `404 not_found`
+- エラー: `400 invalid_request`, `401 unauthenticated`, `404 not_found`, `429 rate_limited`
 
 ---
 
@@ -1109,7 +1120,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 3. アプリからパスキーで新規登録・ログインでき、Web で作ったパスキーもアプリで使える
 4. `/.well-known` の 2 ファイルが設定済みなら正しい JSON、未設定なら 404 を返す
 5. `docs/api/openapi.json` が最新で、CI（`npm test`）が一致を検査する
-6. 既存の Web API とテストが無修正で通る
+6. 既存の Web API とテストが無修正で通る（2026-12-26 追加決定による Web 側への変更点は、書き込み系ルートへの `429 rate_limited` 追加と退会 `DELETE /api/me` の新設の 2 点のみ。追加の受け入れ条件は第 13 節参照）
 7. `npm run typecheck` / `npm test` / `npm run build` がすべて通る
 
 ### 9.2 追加する自動テスト
@@ -1231,3 +1242,62 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
    - **補足**: Web 側（`src/server/routes/auth.ts` の `takeChallengeCookie`）はチャレンジ Cookie（`cl_challenge`）の欠落時に従来どおり `400 challenge_expired` を返す。
 6. **`POST /api/v1/auth/login/options` のリクエストボディとエラー応答**
    - **決定**: サーバーはリクエストボディを読まない。OpenAPI には空オブジェクト（`{}`）のボディを任意（`required: false`）で記載し、クライアントは `{}` を送る。エラーは **`429 rate_limited` のみ**とする。
+
+---
+
+## 13. 2026-12-26 追加決定
+
+Sonnet（`architect`）が決定した「書き込みレート制限の拡大」と「退会（アカウント削除）」を以下に記録する。v1 初版時の「Web API は一切変えない・新機能は追加しない」方針に対する API 仕様上の変更点は、Web・v1 双方への **書き込み系 `429` 追加** と **退会 `DELETE /api/me`・`DELETE /api/v1/me` の新設** の 2 点のみである。あわせて、ユーザー承認により追加した「期限切れ Web セッションの掃除」（Web 側の内部動作であり API の挙動は不変）も記録する。
+
+### 13.1 書き込みレート制限の拡大
+
+- **バインディング・キー**: 既存の `WRITE_RATE_LIMITER` / キー `write:<userId>`（30 回 / 60 秒、Web・v1 合算）をそのまま利用する（新規バインディングなし）。
+- **追加対象（Web・v1 両方）**:
+  - `DELETE /checkins/:id`
+  - `DELETE /checkins/:id/reactions/:emoji`
+  - `PATCH /me`
+  - `POST /me/passkeys/options`、`POST /me/passkeys/verify`
+  - `PATCH /me/passkeys/:id`、`DELETE /me/passkeys/:id`
+  - 新設 `DELETE /me`
+  - `GET` 系およびログアウト（`DELETE /auth/session`）は対象外。
+- **Web 側の実装方針**: 各ハンドラー先頭で `enforceRateLimit` を実行する。`POST /api/me/passkeys/verify` は `parseJson` と `takeChallengeCookie` より前に実行し、超過時にチャレンジが消費されないようにする。
+- **v1 側の実装方針**: 各ルート定義に `middleware: writeLimit` と `429: rateLimited` を追加し、`npm run openapi:generate` で `docs/api/openapi.json` を再生成する。
+
+### 13.2 退会（アカウント削除）
+
+- **エンドポイント**: `DELETE /api/me`（Web）および `DELETE /api/v1/me`（v1、`operationId: deleteMe`）。リクエストボディなし、成功 `204 No Content`、未認証 `401`、レート制限超過 `429`。
+- **サービス層（`src/server/services/me.ts`）**: `deleteAccount(db, userId): Promise<void>` を追加する。`db.batch` で `auth_challenges`（`userId` 一致）と `users` を削除し、関連テーブルは FK cascade 削除に委ねる。構造化ログに `event: "account_deleted"` を出力する（`checkin_created` と同形）。DB スキーマ変更およびマイグレーションは不要。
+- **Web の Cookie 処理**: 削除後に既存の `destroySession(c, db)` を再利用して `cl_session` を削除し、`cl_challenge`（`path: "/api"`）も削除する。`requireUser` がセッション延長の `Set-Cookie` を出力する場合も、最終的に削除が勝つこと。
+- **失効・削除範囲**:
+  - 全端末の Web セッションおよびアプリトークンが失効する（以降の呼び出しは `401`）。
+  - 削除されるもの: 本人の `users` / `passkeys` / `sessions` / `app_tokens` / `auth_challenges`、本人のチェックインとそこに付いた全員のリアクション、他人のチェックインへの本人のリアクション。
+  - 残るもの: 他人のアカウント・チェックイン、および `movies`。
+  - D1 のバックアップが存在しうるため、画面・文書にはバックアップまで含めた消去を保証する表現は記載しない。
+- **確認方式と残存リスク**: 確認は文字入力のみとし、パスキー再認証は採らない（ログイン中であれば追加認証なしでパスキーを追加できるため、退会のみに再認証を付けても乗っ取り対策にならないため）。残存リスクとして、盗まれたセッション/トークンやロックされていない端末から退会操作ができる点を受容する。
+- **Web 画面（`settings.tsx` / `client.ts`）**:
+  - `settings.tsx` に「退会」カードを配置し、ダイアログに「自分の投稿・それに付いた他の人のリアクション・自分のリアクションが消える」「取り消せない」「端末に残ったパスキーは端末の設定から削除する」を表示する。
+  - 「退会」と入力（`trim` 後一致）したときのみ実行可能とする。`AlertDialogAction` ではなく通常の `Button` を使い、処理中は無効化する。
+  - 成功時は `queryClient.clear()` → `/login` へ移動 → トースト表示。
+  - `client.ts` に `deleteAccount: () => del<void>("/api/me")` を追加する。
+- **競合の扱い**: 認証通過後に退会が割り込んだ `INSERT` は FK 違反の `500` になりうるが、孤立行は残らないため専用処理は入れない。
+
+### 13.3 期限切れ Web セッションの掃除
+
+- `src/server/lib/session.ts` の `createSession` で、新しいセッションの `INSERT` と同じ `db.batch` 内で `expiresAt <= now` の `sessions` を全ユーザー分削除する（`issueAppToken` と同じ方式。対象は Web の新規登録・ログイン時）。
+- Web 側の内部動作であり、API の挙動・Cookie 仕様・有効期限（30 日 / 残り 15 日で延長）は変えない。スキーマ・インデックス・マイグレーションも変更しない。
+
+### 13.4 追加の受け入れ条件とテスト方針
+
+#### 受け入れ条件
+1. 対象の全操作が Web・v1 で `429 rate_limited` になり、そのときデータもチャレンジも変化しない。
+2. 退会は `204`。本人の `users` / `passkeys` / `sessions` / `app_tokens` / `checkins` / `reactions` / `auth_challenges` が 0 件。
+3. 他ユーザーの投稿・アカウントと `movies` は残る。
+4. 退会後は別端末の Cookie も Bearer も `401`。
+5. Web 応答は `cl_session` を失効させる。
+6. 「退会」と入力するまで画面から実行できない。
+7. 既存テストは無修正で通り（例外: 退会 API の追加に伴う `src/server/v1/openapi.test.ts` の操作数 22→23）、`npm run typecheck`・`npm test`・`npm run build` が成功する。
+
+#### 追加テスト（既存テストは上記の操作数を除き変更せず追記のみ）
+- **制限**: `WRITE_RATE_LIMITER` を `success: false` のスタブにし、対象操作を表形式で Web・v1 とも確認する（30 回ループは使わない）。キーが `write:<userId>` であること、`verify` で制限超過時に `auth_challenges` の行が残ること。
+- **退会**: 本人と他人、双方向リアクション、複数セッション、アプリトークン、チャレンジを用意し、削除後に各テーブルを直接確認する。未認証 `401`、別オリジンからの Web `DELETE` の CSRF 拒否（`403`。Hono の `csrf()` の実挙動に合わせて確認）、セッション延長時も Cookie が消えること、存在しない `userId` への `addPasskey` が失敗すること。
+- **期限切れ Web セッションの掃除**: 期限切れの行（他ユーザー分を含む）がログイン時に消え、有効な行（他ユーザー・同一ユーザーの別端末）は残ること。

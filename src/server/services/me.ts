@@ -1,7 +1,7 @@
 import { and, eq, sql } from "drizzle-orm";
 import type { Me, Passkey } from "../../shared/types";
 import type { Database } from "../db";
-import { passkeys, users } from "../db/schema";
+import { authChallenges, passkeys, users } from "../db/schema";
 import type { AuthUser } from "../middleware/require-user";
 import { ApiError, notFound } from "../lib/http";
 import type { VerifiedPasskey } from "./auth";
@@ -13,6 +13,14 @@ export function toMe({ id, displayName, createdAt }: AuthUser): Me {
 export async function updateDisplayName(db: Database, user: AuthUser, displayName: string): Promise<Me> {
   await db.update(users).set({ displayName, updatedAt: new Date() }).where(eq(users.id, user.id));
   return toMe({ ...user, displayName });
+}
+
+export async function deleteAccount(db: Database, userId: string): Promise<void> {
+  await db.batch([
+    db.delete(authChallenges).where(eq(authChallenges.userId, userId)),
+    db.delete(users).where(eq(users.id, userId)),
+  ]);
+  console.log(JSON.stringify({ event: "account_deleted", userId }));
 }
 
 const passkeyFields = {
