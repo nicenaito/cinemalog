@@ -4,7 +4,7 @@ import type { Passkey } from "@shared/types";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Cloud, KeyRound, Loader2, Pencil, Plus, Smartphone, Trash2 } from "lucide-react";
-import { useId, useState, type FormEvent } from "react";
+import { useId, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { api } from "@/api/client";
 import { meQuery, passkeysQuery, queryClient } from "@/api/queries";
@@ -20,7 +20,6 @@ import {
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -40,16 +39,18 @@ export const Route = createFileRoute("/_authed/settings")({
 
 function SettingsPage() {
   return (
-    <section className="space-y-6">
-      <h1 className="text-2xl font-bold">設定</h1>
-      <ProfileCard />
-      <PasskeysCard />
-      <DeleteAccountCard />
+    <section className="space-y-4">
+      <h1 className="mx-2 text-2xl leading-[1.35] font-extrabold">設定</h1>
+      <div className="record-box">
+        <ProfileSection />
+        <PasskeysSection />
+        <DeleteAccountSection />
+      </div>
     </section>
   );
 }
 
-function ProfileCard() {
+function ProfileSection() {
   const id = useId();
   const me = useQuery(meQuery).data;
   const [displayName, setDisplayName] = useState(me?.displayName ?? "");
@@ -77,12 +78,10 @@ function ProfileCard() {
   }
 
   return (
-    <Card className="bg-card/80">
-      <CardHeader>
-        <CardTitle>プロフィール</CardTitle>
-        <CardDescription>タイムラインに表示される名前です。</CardDescription>
-      </CardHeader>
-      <CardContent>
+    <section className="box-section" aria-labelledby={`${id}-heading`}>
+      <h2 id={`${id}-heading`} className="box-label">プロフィール</h2>
+      <div className="box-body space-y-3">
+        <p className="text-[0.9375rem] leading-[1.7] text-muted-foreground">タイムラインに表示される名前です。</p>
         <form className="flex flex-col gap-2 sm:flex-row sm:items-end" onSubmit={handleSubmit} noValidate>
           <div className="flex-1 space-y-2">
             <Label htmlFor={`${id}-name`}>表示名</Label>
@@ -94,7 +93,7 @@ function ProfileCard() {
               onChange={(event) => setDisplayName(event.target.value)}
             />
           </div>
-          <Button type="submit" disabled={update.isPending || displayName.trim() === me?.displayName}>
+          <Button type="submit" size="lg" disabled={update.isPending || displayName.trim() === me?.displayName}>
             {update.isPending && <Loader2 className="animate-spin" />}
             保存
           </Button>
@@ -104,12 +103,13 @@ function ProfileCard() {
             {error}
           </p>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }
 
-function PasskeysCard() {
+function PasskeysSection() {
+  const id = useId();
   const passkeys = useQuery(passkeysQuery);
   const add = useMutation({
     mutationFn: async () => {
@@ -129,18 +129,14 @@ function PasskeysCard() {
   const items = passkeys.data?.items ?? [];
 
   return (
-    <Card className="bg-card/80">
-      <CardHeader>
-        <CardTitle>パスキー</CardTitle>
-        <CardDescription>
-          別の端末からもログインできるよう、2 つ以上登録しておくと安心です。パスキーをすべて失うとログインできなくなります。
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="space-y-3">
+    <section className="box-section" aria-labelledby={`${id}-heading`}>
+      <h2 id={`${id}-heading`} className="box-label">パスキー</h2>
+      <div className="box-body space-y-3">
+        <p className="text-[0.9375rem] leading-[1.7] text-muted-foreground">別の端末からもログインできるよう、2 つ以上登録しておくと安心です。パスキーをすべて失うとログインできなくなります。</p>
         {passkeys.isPending ? (
           <Loader2 className="text-muted-foreground animate-spin" />
         ) : items.length === 0 ? null : (
-          <ul className="divide-y rounded-lg border">
+          <ul className="divide-y border-y">
             {items.map((passkey) => (
               <PasskeyRow key={passkey.id} passkey={passkey} canDelete={items.length > 1} />
             ))}
@@ -150,16 +146,18 @@ function PasskeysCard() {
           {add.isPending ? <Loader2 className="animate-spin" /> : <Plus />}
           パスキーを追加
         </Button>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }
 
-function DeleteAccountCard() {
+function DeleteAccountSection() {
   const id = useId();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [confirmation, setConfirmation] = useState("");
+  const submitting = useRef(false);
+  const dialog = useRef<HTMLDivElement>(null);
   const remove = useMutation({
     mutationFn: api.deleteAccount,
     onSuccess: async () => {
@@ -167,11 +165,14 @@ function DeleteAccountCard() {
       await navigate({ to: "/login", replace: true });
       toast.success("退会しました");
     },
+    onSettled: () => {
+      submitting.current = false;
+    },
   });
   const canSubmit = confirmation.trim() === "退会" && !remove.isPending;
 
   function handleOpenChange(nextOpen: boolean) {
-    if (remove.isPending) return;
+    if (submitting.current) return;
     setOpen(nextOpen);
     if (!nextOpen) {
       setConfirmation("");
@@ -180,17 +181,20 @@ function DeleteAccountCard() {
   }
 
   return (
-    <Card className="bg-card/80">
-      <CardHeader>
-        <CardTitle>退会</CardTitle>
-        <CardDescription>アカウントと自分の投稿を削除します。</CardDescription>
-      </CardHeader>
-      <CardContent>
+    <section className="box-section" aria-labelledby={`${id}-heading`}>
+      <h2 id={`${id}-heading`} className="box-label">退会</h2>
+      <div className="box-body space-y-3">
+        <p className="text-[0.9375rem] leading-[1.7] text-muted-foreground">アカウントと自分の投稿を削除します。</p>
         <AlertDialog open={open} onOpenChange={handleOpenChange}>
           <AlertDialogTrigger asChild>
-            <Button variant="destructive">退会する</Button>
+            <Button variant="outline" className="border-destructive text-destructive">退会する</Button>
           </AlertDialogTrigger>
-          <AlertDialogContent>
+          <AlertDialogContent
+            ref={dialog}
+            onKeyDown={(event) => {
+              if (submitting.current && event.key === "Tab") event.preventDefault();
+            }}
+          >
             <AlertDialogHeader>
               <AlertDialogTitle>退会しますか？</AlertDialogTitle>
               <AlertDialogDescription>
@@ -202,7 +206,10 @@ function DeleteAccountCard() {
               className="space-y-4"
               onSubmit={(event) => {
                 event.preventDefault();
-                if (canSubmit) remove.mutate();
+                if (!canSubmit || submitting.current) return;
+                submitting.current = true;
+                dialog.current?.focus();
+                remove.mutate();
               }}
             >
               <div className="space-y-2">
@@ -220,8 +227,8 @@ function DeleteAccountCard() {
             </form>
           </AlertDialogContent>
         </AlertDialog>
-      </CardContent>
-    </Card>
+      </div>
+    </section>
   );
 }
 
@@ -251,29 +258,33 @@ function PasskeyRow({ passkey, canDelete }: { passkey: Passkey; canDelete: boole
   const Icon = passkey.backedUp ? Cloud : passkey.deviceType === "singleDevice" ? KeyRound : Smartphone;
 
   return (
-    <li className="flex items-center gap-3 p-3">
-      <Icon className="text-muted-foreground size-5 shrink-0" aria-hidden />
-      <div className="min-w-0 flex-1">
-        <p className="truncate font-medium">{passkey.name}</p>
-        <p className="text-muted-foreground text-xs">
-          {formatDate(passkey.createdAt)} に登録
-          {passkey.lastUsedAt && `・最終使用 ${formatRelative(passkey.lastUsedAt)}`}
-          {passkey.backedUp && "・同期済み"}
-        </p>
+    <li className="flex flex-wrap items-center justify-end gap-2 px-1 py-2 sm:px-3">
+      <div className="flex min-w-[min(100%,9rem)] flex-1 items-center gap-2">
+        <Icon className="text-muted-foreground size-5 shrink-0" aria-hidden />
+        <div className="min-w-0 flex-1">
+          <p className="truncate font-medium">{passkey.name}</p>
+          <p className="text-xs wrap-anywhere text-muted-foreground">
+            {formatDate(passkey.createdAt)} に登録
+            {passkey.lastUsedAt && `・最終使用 ${formatRelative(passkey.lastUsedAt)}`}
+            {passkey.backedUp && "・同期済み"}
+          </p>
+        </div>
       </div>
-      <Button variant="ghost" size="icon-sm" aria-label={`${passkey.name} の名前を変更`} onClick={() => setRenameOpen(true)}>
-        <Pencil />
-      </Button>
-      <Button
-        variant="ghost"
-        size="icon-sm"
-        aria-label={`${passkey.name} を削除`}
-        disabled={!canDelete}
-        title={canDelete ? undefined : "最後のパスキーは削除できません"}
-        onClick={() => setDeleteOpen(true)}
-      >
-        <Trash2 />
-      </Button>
+      <div className="flex max-w-full flex-wrap justify-end gap-2">
+        <Button variant="ghost" size="icon-lg" aria-label={`${passkey.name} の名前を変更`} onClick={() => setRenameOpen(true)}>
+          <Pencil />
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon-lg"
+          aria-label={`${passkey.name} を削除`}
+          disabled={!canDelete}
+          title={canDelete ? undefined : "最後のパスキーは削除できません"}
+          onClick={() => setDeleteOpen(true)}
+        >
+          <Trash2 />
+        </Button>
+      </div>
 
       <Dialog open={renameOpen} onOpenChange={setRenameOpen}>
         <DialogContent>
@@ -310,7 +321,7 @@ function PasskeyRow({ passkey, canDelete }: { passkey: Passkey; canDelete: boole
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>キャンセル</AlertDialogCancel>
-            <AlertDialogAction className="bg-destructive hover:bg-destructive/90 text-white" onClick={() => remove.mutate()}>
+            <AlertDialogAction variant="destructive" onClick={() => remove.mutate()}>
               削除する
             </AlertDialogAction>
           </AlertDialogFooter>

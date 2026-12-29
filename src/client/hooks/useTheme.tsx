@@ -19,6 +19,7 @@ function applyTheme(theme: Theme) {
   const resolved = theme === "system" ? (media().matches ? "light" : "dark") : theme;
   document.documentElement.classList.toggle("dark", resolved === "dark");
   document.documentElement.style.colorScheme = resolved;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", resolved === "dark" ? "#0D3F4C" : "#0D4656");
 }
 
 const ThemeContext = createContext<{ theme: Theme; setTheme: (theme: Theme) => void }>({

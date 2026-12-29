@@ -1,6 +1,6 @@
 import { PRESET_EMOJIS } from "@shared/constants";
 import type { ReactionSummary } from "@shared/types";
-import { SmilePlus } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useState } from "react";
 import { useToggleReaction } from "@/hooks/useCheckinMutations";
 import { cn } from "@/lib/utils";
@@ -12,7 +12,7 @@ export function ReactionBar({ checkinId, reactions }: { checkinId: string; react
   const [open, setOpen] = useState(false);
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="flex flex-wrap items-center gap-2">
       {reactions.map((reaction) => (
         <button
           key={reaction.emoji}
@@ -21,10 +21,10 @@ export function ReactionBar({ checkinId, reactions }: { checkinId: string; react
           aria-label={`${reaction.emoji} ${reaction.count} 件${reaction.mine ? "(リアクション済み)" : ""}`}
           onClick={() => toggle.mutate({ emoji: reaction.emoji, add: !reaction.mine })}
           className={cn(
-            "focus-visible:ring-ring/50 inline-flex h-8 items-center gap-1.5 rounded-full border px-2.5 text-sm tabular-nums transition-all outline-none focus-visible:ring-[3px] active:scale-95",
+            "inline-flex h-9 min-w-11 items-center justify-center gap-1.5 rounded-md text-sm text-foreground tabular-nums outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
             reaction.mine
-              ? "border-primary/60 bg-primary/15 text-foreground"
-              : "bg-secondary/60 text-muted-foreground hover:bg-secondary",
+              ? "border-2 border-primary bg-primary/15 px-[9px]"
+              : "border border-input bg-transparent px-2.5 hover:bg-accent",
           )}
         >
           <span className="text-base leading-none">{reaction.emoji}</span>
@@ -33,8 +33,8 @@ export function ReactionBar({ checkinId, reactions }: { checkinId: string; react
       ))}
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
-          <Button variant="ghost" size="icon-sm" className="text-muted-foreground rounded-full" aria-label="リアクションを追加">
-            <SmilePlus />
+          <Button variant="outline" size="icon" className="min-w-11 text-foreground" aria-label="リアクションを追加">
+            <Plus aria-hidden />
           </Button>
         </PopoverTrigger>
         <PopoverContent className="w-auto p-1.5" align="start">
@@ -46,9 +46,10 @@ export function ReactionBar({ checkinId, reactions }: { checkinId: string; react
                   key={emoji}
                   type="button"
                   aria-label={mine ? `${emoji} を取り消す` : `${emoji} でリアクション`}
+                  aria-pressed={mine}
                   className={cn(
-                    "hover:bg-accent focus-visible:ring-ring/50 flex size-10 items-center justify-center rounded-md text-xl transition-transform outline-none focus-visible:ring-[3px] active:scale-90",
-                    mine && "bg-primary/15",
+                    "flex size-11 items-center justify-center rounded-md text-xl outline-none focus-visible:ring-[3px] focus-visible:ring-ring",
+                    mine ? "border-2 border-primary bg-primary/15" : "hover:bg-accent",
                   )}
                   onClick={() => {
                     toggle.mutate({ emoji, add: !mine });

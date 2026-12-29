@@ -17,7 +17,7 @@ function NewCheckinPage() {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["checkins"] });
       void queryClient.invalidateQueries({ queryKey: ["user"] });
-      toast.success("チェックインしました 🎬");
+      toast.success("チェックインしました");
       await navigate({ to: "/" });
     },
     onError: (error) => toast.error(error.message),
@@ -25,17 +25,15 @@ function NewCheckinPage() {
 
   return (
     <section>
-      <h1 className="mb-1 text-2xl font-bold">チェックイン</h1>
-      <p className="text-muted-foreground mb-6 text-sm">観た映画と映画館を記録しましょう。</p>
-      <div className="bg-card/80 rounded-xl border p-4 sm:p-6">
-        <CheckinForm
-          mode="create"
-          submitLabel="チェックインする"
-          pending={create.isPending}
-          onSubmit={(values) => create.mutate(values)}
-          onCancel={() => router.history.back()}
-        />
-      </div>
+      <h1 className="mx-2 mb-1 text-2xl leading-[1.35] font-extrabold">チェックイン</h1>
+      <p className="mx-2 mb-4 text-[0.8125rem] text-muted-foreground">観た映画と映画館を記録しましょう。</p>
+      <CheckinForm
+        mode="create"
+        submitLabel="チェックインする"
+        pending={create.isPending}
+        onSubmit={(values) => create.mutate(values)}
+        onCancel={() => router.history.back()}
+      />
     </section>
   );
 }

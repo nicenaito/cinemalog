@@ -16,9 +16,24 @@ export function formatDate(iso: string): string {
   return dateFormatter.format(new Date(iso));
 }
 
-/** YYYY-MM-DD(JST の日付)を「2026年12月1日(火)」にする。 */
-export function formatWatchedOn(date: string): string {
-  return dateFormatter.format(new Date(`${date}T00:00:00+09:00`));
+const ticketDateOptions = {
+  month: "long", day: "numeric", weekday: "short", timeZone: "Asia/Tokyo",
+} as const;
+const ticketThisYear = new Intl.DateTimeFormat("ja-JP", ticketDateOptions);
+const ticketOtherYear = new Intl.DateTimeFormat("ja-JP", { ...ticketDateOptions, year: "numeric" });
+
+/** YYYY-MM-DD の鑑賞日を日本時間で表示し、今年だけ年を省く。 */
+export function formatTicketDate(date: string, today = todayJst()): string {
+  const formatter = date.slice(0, 4) === today.slice(0, 4) ? ticketThisYear : ticketOtherYear;
+  return formatter.format(new Date(`${date}T00:00:00+09:00`));
+}
+
+const profileDate = new Intl.DateTimeFormat("ja-JP", {
+  year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Tokyo",
+});
+
+export function formatProfileDate(iso: string): string {
+  return profileDate.format(new Date(iso));
 }
 
 /** 日本時間の今日を YYYY-MM-DD で返す。 */

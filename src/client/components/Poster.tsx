@@ -1,25 +1,40 @@
-import { Film } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
 
-/** 映画のポスター。画像が無い・読めない場合はフィルムのアイコンを出す。 */
-export function Poster({ src, title, className }: { src: string | null; title: string; className?: string }) {
+type PosterProps = {
+  src: string | null;
+  title: string;
+  className?: string;
+  decorative?: boolean;
+  align?: "top" | "bottom";
+  onError?: () => void;
+};
+
+export function Poster(props: PosterProps) {
+  return <PosterFrame key={props.src} {...props} />;
+}
+
+/** 画像が無い・読めない場合は、同じ寸法で作品名を表示する。 */
+function PosterFrame({ src, title, className, decorative = false, align = "top", onError }: PosterProps) {
   const [failed, setFailed] = useState(false);
   return (
-    <div className={cn("bg-muted relative aspect-[2/3] shrink-0 overflow-hidden rounded-md shadow-md", className)}>
+    <div className={cn("aspect-[2/3] shrink-0 overflow-hidden rounded-[2px]", className)}>
       {src && !failed ? (
         <img
           src={src}
-          alt={`${title} のポスター`}
+          alt={decorative ? "" : title}
           loading="lazy"
           decoding="async"
           referrerPolicy="no-referrer"
-          className="size-full object-cover"
-          onError={() => setFailed(true)}
+          className={cn("size-full object-contain", align === "top" ? "object-top" : "object-bottom")}
+          onError={() => {
+            setFailed(true);
+            onError?.();
+          }}
         />
       ) : (
-        <div className="text-muted-foreground flex size-full items-center justify-center">
-          <Film className="size-1/3" aria-hidden />
+        <div aria-hidden={decorative || undefined} className="relative flex size-full items-center bg-label p-2 after:pointer-events-none after:absolute after:inset-0 after:rounded-[2px] after:border after:border-border text-[0.8125rem] leading-[1.45] font-extrabold">
+          <span className="line-clamp-5 wrap-anywhere">{title}</span>
         </div>
       )}
     </div>
