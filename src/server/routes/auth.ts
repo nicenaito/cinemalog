@@ -1,16 +1,15 @@
-import { eq } from "drizzle-orm";
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { displayNameSchema } from "../../shared/schemas";
-import type { Me } from "../../shared/types";
 import { createDb } from "../db";
-import { passkeys, users } from "../db/schema";
 import type { Env } from "../env";
 import { ApiError, parseJson } from "../lib/http";
 import { clientIp, enforceRateLimit } from "../lib/rate-limit";
-import { createSession, destroySession } from "../lib/session";
+import { createSession, destroySession, isSecureRequest } from "../lib/session";
 import {
   assertRegistrationCode,
+  CHALLENGE_TTL_MS,
   authenticationResponseSchema,
   defaultPasskeyName,
   finishAuthentication,
@@ -19,6 +18,33 @@ import {
   startAuthentication,
   startRegistration,
 } from "../lib/webauthn";
+import { findUser, registerUser } from "../services/auth";
+import { toMe } from "../services/me";
+
+const CHALLENGE_COOKIE = "cl_challenge";
+
+/** API と SPA が共有するオリジンを Web のパスキー検証に使う。 */
+export function relyingParty(c: Context<Env>) {
+  const url = new URL(c.req.url);
+  return { rpID: url.hostname, origins: url.origin };
+}
+
+export function setChallengeCookie(c: Context<Env>, id: string) {
+  setCookie(c, CHALLENGE_COOKIE, id, {
+    path: "/api",
+    httpOnly: true,
+    secure: isSecureRequest(c),
+    sameSite: "Strict",
+    maxAge: CHALLENGE_TTL_MS / 1000,
+  });
+}
+
+export function takeChallengeCookie(c: Context<Env>): string {
+  const id = getCookie(c, CHALLENGE_COOKIE);
+  deleteCookie(c, CHALLENGE_COOKIE, { path: "/api", secure: isSecureRequest(c) });
+  if (!id) throw new ApiError(400, "操作の有効期限が切れました。もう一度やり直してください", "challenge_expired");
+  return id;
+}
 
 const registerOptionsInput = z.object({
   displayName: displayNameSchema,
@@ -42,48 +68,49 @@ authRoutes.post("/auth/register/options", async (c) => {
   const input = await parseJson(c, registerOptionsInput);
   assertRegistrationCode(c.env.REGISTRATION_CODE, input.registrationCode);
   const db = createDb(c.env.DB);
-  const options = await startRegistration(c, db, {
+  const { options, challengeId } = await startRegistration(db, relyingParty(c), {
     userId: crypto.randomUUID(),
     userName: input.displayName,
     displayName: input.displayName,
   });
+  setChallengeCookie(c, challengeId);
   return c.json(options);
 });
 
 authRoutes.post("/auth/register/verify", async (c) => {
   const { response } = await parseJson(c, registerVerifyInput);
   const db = createDb(c.env.DB);
-  const { challenge, passkey } = await finishRegistration(c, db, response);
+  const { challenge, passkey } = await finishRegistration(db, relyingParty(c), takeChallengeCookie(c), response);
   if (!challenge.displayName || !challenge.userId) {
     throw new ApiError(400, "パスキーを登録できませんでした", "registration_failed");
   }
 
-  const now = new Date();
-  await db.batch([
-    db.insert(users).values({ id: challenge.userId, displayName: challenge.displayName, createdAt: now, updatedAt: now }),
-    db.insert(passkeys).values({ ...passkey, name: defaultPasskeyName(c.req.header("user-agent")), lastUsedAt: now }),
-  ]);
-  await createSession(c, db, challenge.userId);
-
-  const me: Me = { id: challenge.userId, displayName: challenge.displayName, createdAt: now.toISOString() };
-  return c.json(me, 201);
+  const user = await registerUser(db, {
+    userId: challenge.userId,
+    displayName: challenge.displayName,
+    passkey,
+    passkeyName: defaultPasskeyName(c.req.header("user-agent")),
+  });
+  await createSession(c, db, user.id);
+  return c.json(toMe(user), 201);
 });
 
 authRoutes.post("/auth/login/options", async (c) => {
   const db = createDb(c.env.DB);
-  return c.json(await startAuthentication(c, db));
+  const { options, challengeId } = await startAuthentication(db, relyingParty(c));
+  setChallengeCookie(c, challengeId);
+  return c.json(options);
 });
 
 authRoutes.post("/auth/login/verify", async (c) => {
   const { response } = await parseJson(c, loginVerifyInput);
   const db = createDb(c.env.DB);
-  const { userId } = await finishAuthentication(c, db, response);
-  const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  const { userId } = await finishAuthentication(db, relyingParty(c), takeChallengeCookie(c), response);
+  const user = await findUser(db, userId);
   if (!user) throw new ApiError(401, "アカウントが見つかりません", "unknown_user");
   await createSession(c, db, user.id);
 
-  const me: Me = { id: user.id, displayName: user.displayName, createdAt: user.createdAt.toISOString() };
-  return c.json(me);
+  return c.json(toMe(user));
 });
 
 authRoutes.delete("/auth/session", async (c) => {

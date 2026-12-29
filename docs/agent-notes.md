@@ -13,3 +13,140 @@ Codex / Antigravity は、委任された作業の完了時にここへ追記す
 - 実行した検証と結果:(実行していない検証は「未実行」と書く)
 - 未確認事項・残課題:
 ```
+
+## 2026-12-21 モバイルアプリ向け API v1 設計書清書・外部仕様調査(担当: Antigravity)
+
+- 依頼内容: Sonnet(`architect`)の設計判断 `.agent-input/mobile-api-architect.md` を、前例 `bsm_contents_club/docs/mobile-api-design.md` の構成を参考に、実装者(Codex)がそのまま実装できる粒度の日本語設計書 `docs/mobile-api-design.md` に清書する。あわせて現行 `cinemalog` コード(`src/server/**`、`docs/specification.md`)との整合確認、および設計判断中の外部仕様(Apple AASA・CDN・`?mode=developer`、Android `assetlinks.json`・Statement List API、`workers.dev` の PSL 収載、WebAuthn RP ID 規則・ROR)の公式原文確認を行う。
+- 作成・変更したファイル:
+  - `docs/mobile-api-design.md`(新規作成)
+  - `docs/agent-notes.md`(本完了報告を末尾に追記)
+- 確認した外部仕様とその結果:
+  - **Apple `apple-app-site-association`(AASA)**: `{"webcredentials":{"apps":["<TeamID>.<BundleID>", ...]}}`、HTTPS、`Content-Type: application/json`、拡張子なし、リダイレクト不可(`200 OK` 直接返却)、非署名プレーン JSON、非圧縮 128 KB 以下で設計判断と一致。iOS 14+ / macOS 11+ は Apple CDN (`app-site-association.cdn-apple.com`) 経由となり、開発時の `?mode=developer` は「Development-signed プロビジョニングプロファイルでの署名」かつ「実機の 設定 > デベロッパ > Associated Domains Development を ON」で有効(App Store 提出時は除去)。
+    - 根拠: https://developer.apple.com/documentation/xcode/supporting-associated-domains / https://developer.apple.com/documentation/authenticationservices/supporting-passkeys
+  - **Android `assetlinks.json`・Statement List API**: HTTPS、`Content-Type: application/json`、リダイレクトなし `200 OK`、`robots.txt` 非ブロック。Google Statement List API は `GET https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://<host>&relation=<relation>` で確認可能。Play App Signing の配布鍵・アップロード鍵・debug 鍵の併用も一致。**ただし、パスキー利用時は `delegate_permission/common.get_login_creds` に加えて `delegate_permission/common.handle_all_urls` を `relation` に併記する必要がある旨が公式ドキュメントに記載されており、設計判断と食い違いあり**(下記要確認事項 #1)。
+    - 根拠: https://developer.android.com/identity/credential-manager/prerequisites / https://developer.android.com/identity/passkeys/create-passkeys / https://developers.google.com/digital-asset-links/v1/statements
+  - **`workers.dev` と Public Suffix List(PSL)**: `public_suffix_list.dat` の Private Domains(Cloudflare, Inc. セクション)に `workers.dev` が単独収載されていることを確認。`workers.dev` 自体は RP ID にできないが、`cinemalog.<サブドメイン>.workers.dev` は有効な RP ID として利用可能で設計判断と一致。
+    - 根拠: https://publicsuffix.org/list/public_suffix_list.dat
+  - **WebAuthn RP ID 規則・Related Origin Requests(ROR)**: RP ID は有効なドメイン文字列で、呼び出し元オリジンの effective domain 一致または registrable domain suffix(Public Suffix 不可)でなければならない。ROR (`/.well-known/webauthn`) は Web ブラウザ間向けであり、ネイティブアプリ(iOS `ASAuthorization` / Android Credential Manager)は AASA / `assetlinks.json` で RP ID ドメインに直接紐づける仕組みのため、ドメイン変更時にネイティブアプリへ ROR で代替することはできない(設計判断の見立てと一致)。
+    - 根拠: https://www.w3.org/TR/webauthn-3/#rp-id / https://www.w3.org/TR/webauthn-3/#sctn-validating-origin
+- 要確認事項(`docs/mobile-api-design.md` 第 12 節にも記載、設計判断は未変更):
+  1. **【外部仕様との食い違い】Android `/.well-known/assetlinks.json` の `relation` 配列**: 設計判断は `["delegate_permission/common.get_login_creds"]` のみだが、Android / Google の Credential Manager・Passkeys 公式ドキュメントではパスキーのドメイン所有権検証に `delegate_permission/common.handle_all_urls` の併記が必須とされている。実装前に 2 要素へ拡張するか確認が必要。
+  2. **【細部確認】`POST /api/v1/me/passkeys/verify` のレスポンスボディ**: 設計判断に明記がないため現行 Web 準拠の `201`(ボディなし)として記載した。登録済み `Passkey` JSON を返す必要があるか確認。
+  3. **【細部確認】`DELETE /api/v1/auth/session` に期限切れトークンが渡されたときの応答**: 設計判断およびテスト項目に従い `requireAppToken` 配下(`401`)として整理したが、前例 `bsm_contents_club` のように期限切れでも削除して `204` にする必要がないか確認。
+  4. **【細部確認】`tsconfig.json` の `include`**: 現行 `tsconfig.json` には `scripts/` が含まれていないため、`scripts/generate-openapi.ts` を `npm run typecheck` の対象に含めるか確認。
+- 実行した検証と結果:
+  - 現行コード(`src/server/**`, `src/shared/**`, `wrangler.jsonc`, `package.json`, `test/**`, `docs/specification.md`)との突き合わせ確認を実施(アプリコード未変更のためテスト・ビルドは未実行)。
+
+## 2026-12-21 モバイルアプリ向け API v1 設計書へ architect 追加決定 4 点を反映(担当: Antigravity)
+
+- 依頼内容: `docs/mobile-api-design.md` 第 12 節の要確認事項 4 点に対する Sonnet(`architect`)の決定を本文該当箇所へ反映し、第 12 節を「決定事項(2026-12-21 architect)」へ更新する。
+- 変更したファイル:
+  - `docs/mobile-api-design.md`(第 2.2 節、第 3.3 節、第 5.4 節、第 6.4 節、第 7.3 節、第 8 節、第 9.2 節、第 11 節、第 12 節を更新)
+  - `docs/agent-notes.md`(本完了報告を末尾に追記)
+- 反映した決定事項:
+  1. `/.well-known/assetlinks.json` の `relation` を `delegate_permission/common.handle_all_urls` と `delegate_permission/common.get_login_creds` の 2 要素併記に変更。`handle_all_urls` は許可宣言にとどまりアプリ側 `intent-filter` に `autoVerify="true"` を書かない限り URL は横取りされない旨および「アプリ側で `autoVerify` を付けるかは別途判断」を明記。配信要件(`Content-Type: application/json`、HTTP `200`、リダイレクトなし)とテスト観点を更新。
+  2. `POST /api/v1/me/passkeys/verify` の成功応答を `201 Created` + 登録した `Passkey` メタ情報(`GET /me/passkeys` と同一スキーマ、公開鍵等なし)に変更。`services/me.ts` (`addPasskey`) とテスト観点を更新。
+  3. `DELETE /api/v1/auth/session` は期限切れトークンでも `401`(成功時のみ `204`)、クライアントは `401` を「すでにログアウト済み」とみなしてローカルのトークンを破棄し、期限切れ行はログイン時の掃除で削除される旨を明記。
+  4. `tsconfig.json` の `include` に `scripts/generate-openapi.ts` を追加して `typecheck` 対象にする旨を第 7.3 節および第 8 節の変更ファイル一覧に追加。
+- 実行した検証と結果:
+  - `docs/mobile-api-design.md` 内の残存表現・整合確認を実施(ドキュメントのみの更新のためテスト・ビルドは未実行)。
+- 未確認事項・残課題:
+  - なし(要確認事項 4 点はすべて決定済み。未確定の環境変数 4 種と本番デプロイ等のユーザー承認事項は第 10.2 節に整理済み)。
+
+## 2026-12-21 モバイルアプリ向け API v1 実装と検証（担当 Codex）
+
+- 依頼内容は、`docs/mobile-api-design.md` と architect の追加決定に沿ったサーバー API v1 の実装、テストコード作成、ローカル検証。
+- 変更したファイル
+  - 共有サービスと Web API — `src/server/lib/webauthn.ts`、`src/server/services/auth.ts`、`src/server/services/me.ts`、`src/server/services/checkins.ts`、`src/server/routes/auth.ts`、`src/server/routes/me.ts`、`src/server/routes/checkins.ts`
+  - v1 — `src/server/index.ts`、`src/server/env.ts`、`src/server/v1/app.ts`、`src/server/v1/schemas.ts`、`src/server/v1/middleware/require-app-token.ts`、`src/server/v1/routes/auth.ts`、`src/server/v1/routes/me.ts`、`src/server/v1/routes/users.ts`、`src/server/v1/routes/movies.ts`、`src/server/v1/routes/checkins.ts`
+  - アプリ連携 — `src/server/lib/app-origins.ts`、`src/server/routes/well-known.ts`、`wrangler.jsonc`
+  - D1 — `src/server/db/schema.ts`、`migrations/0001_wet_chat.sql`、`migrations/meta/0001_snapshot.json`、`migrations/meta/_journal.json`
+  - OpenAPI と設定 — `scripts/generate-openapi.ts`、`docs/api/openapi.json`、`tsconfig.json`、`package.json`、`package-lock.json`
+  - テスト — `src/server/lib/app-origins.test.ts`、`src/server/routes/well-known.test.ts`、`src/server/v1/auth.test.ts`、`src/server/v1/me.test.ts`、`src/server/v1/checkins.test.ts`、`src/server/v1/openapi.test.ts`、`test/helpers.ts`、`test/setup.ts`、`test/webauthn-authenticator.ts`
+  - 完了報告 — `docs/agent-notes.md`
+- 実行した検証と結果
+  - `npm test` は作業前とサービス抽出後に各 3 ファイル・51 件成功。既存の Web API テスト 3 ファイルに差分なし。
+  - `npm run db:generate` はマイグレーション 1 本を生成。SQL を確認し、`app_tokens` の作成とインデックス 3 本であることを確認。
+  - `npm run db:migrate:local` はローカル D1 に 1 本適用し、Wrangler の報告で 5 コマンド成功。
+  - `npm test -- src/server/v1` は OpenAPI 一致テスト追加前の時点で 3 ファイル・32 件成功。`npm test -- src/server/lib/app-origins.test.ts src/server/routes/well-known.test.ts` は 2 ファイル・15 件成功。
+  - 最終 `npm run typecheck` は成功。最終 `npm test` は 9 ファイル・103 件成功（既存 51 件、追加 52 件）。
+  - `npm run build` は Worker と SPA のビルドに成功。
+  - `npm run openapi:generate` は成功。生成 JSON の再生成前後の SHA-256 が一致し、テストでも全体の一致を確認。
+  - `npx wrangler deploy --dry-run` は成功。初回の終了コードは 0 で、既定ログパスへの書き込みだけがサンドボックスで拒否された。ログ出力先を `/private/tmp` に指定した再実行でも成功。
+  - `git diff --check` は成功。依存インストール時に npm が high レベルの脆弱性を 4 件と表示した。内訳と今回の依存追加との関係は未確認。
+- 設計書との相違は architect が追加で確定した 2 点。必須の `challengeId` の欠落は `400 invalid_request`、ID が送られた上での不存在・期限切れ・再利用・kind 不一致は `400 challenge_expired` とした。`POST /api/v1/auth/login/options` は OpenAPI で空オブジェクトの任意ボディを記載し、サーバー側でボディを読まない。Web はチャレンジ Cookie の欠落時に従来の `challenge_expired` を返す。設計書への追加決定の反映は依頼側の担当。
+- 未確認事項は設計書 9.3 節の Antigravity による配信 E2E、iOS・Android 実機、Swift・Kotlin のクライアント生成、本番の設定と動作。今回の検証はローカルまで。
+
+## 2026-12-21 モバイルアプリ向け API v1 実装反映とドキュメント更新(担当: Antigravity)
+
+- 日付: 2026-12-21
+- 担当: Antigravity(ドキュメント作成)
+- 依頼内容: Codex によるモバイルアプリ向けサーバー API v1 の実装と `docs/api/openapi.json` を正とし、実装中に Sonnet(`architect`)が決定した 2 点(`challengeId` 欠落の `400 invalid_request` 化・`consumeChallenge` 等の型 `string` 化、`POST /api/v1/auth/login/options` のボディ非読取・任意 `{}`・エラー `429 rate_limited` のみ)を `docs/mobile-api-design.md` に反映するとともに、`docs/specification.md` および `README.md` にアプリ向け API v1・アプリトークン・`/.well-known/*`・環境変数・OpenAPI 運用等を追記する。
+- 変更したファイル:
+  - `docs/mobile-api-design.md`(冒頭、2.1・2.4・5.1・6.1・6.4・9.2・12 節を更新し、architect 追加決定 2 点を反映)
+  - `docs/specification.md`(1・2・3.1・3.5・4・5・7 節にアプリ向け API v1、アプリトークン 90 日固定・延長なし、アプリからの新規登録・招待コード条件、`/.well-known` 2 ファイル、`app_tokens`、関連環境変数 4 種を追記)
+  - `README.md`(冒頭リンク、開発コマンド表に `npm run openapi:generate`、「モバイルアプリ向け API v1 とパスキー設定」節に `docs/api/openapi.json` の位置づけ・4 環境変数と `wrangler.jsonc` の `vars` 設定・パスキー設定手順・`workers.dev` サブドメインおよび Worker 名変更時の注意、ディレクトリ構成を追記)
+  - `docs/agent-notes.md`(本完了報告を末尾に追記)
+- 実装と設計書の食い違い:
+  - architect の追加決定 2 点(`challengeId` 欠落時のエラーコード・型、および `POST /api/v1/auth/login/options` のボディ扱い)は本作業で設計書へ反映済み。
+  - そのほか実装・`docs/api/openapi.json` と設計書の突き合わせで確認した微差(設計内容自体は整合):
+    1. **OpenAPI とランタイム Zod 検証の粒度差(`RegistrationResponseJSON` / `AuthenticationResponseJSON`)**: `docs/api/openapi.json` ではクライアント向けに `response.attestationObject`(登録)および `response.authenticatorData` / `response.signature`(ログイン)を `required` としているが、サーバーのランタイム Zod 検証(`src/server/lib/webauthn.ts` の `credentialResponseSchema`)は `response.clientDataJSON` のみを検証し、残りは `@simplewebauthn/server` に委ねている(`src/server/v1/schemas.ts` に意図のコメントあり)。そのため該当フィールド欠落時は `400 invalid_request` ではなく `400 registration_failed` / `401 unknown_passkey` 等になる。
+    2. **`POST /api/v1/auth/login/verify` の `401` 応答と `WWW-Authenticate: Bearer`**: `src/server/v1/app.ts` の `v1App.onError` がすべての `401`(`ApiError` は `HTTPException` 継承)に `WWW-Authenticate: Bearer` を付与しており、`docs/api/openapi.json` の `/auth/login/verify` の `401`(`unknown_passkey` / `authentication_failed` / `unknown_user`)にも同ヘッダーが記載されている。設計書 2.2 節(「`401` レスポンスに `WWW-Authenticate: Bearer` を付与する」)および 2.4 節と一致しているが、6.1 節エラーコード表では `unauthenticated` 行のみに括弧書きしている。
+- 実行した検証と結果:
+  - 実装コード(`src/server/v1/**`, `src/server/lib/webauthn.ts`, `src/server/lib/app-origins.ts`, `src/server/routes/well-known.ts`, `src/server/routes/auth.ts`, `src/server/routes/me.ts`, `src/server/services/**`, `src/server/index.ts`, `src/server/env.ts`, `src/server/db/schema.ts`, `scripts/generate-openapi.ts`, `docs/api/openapi.json`, `wrangler.jsonc`, `package.json`, `tsconfig.json`)との突き合わせおよび `git status` / `git diff --check` を実施(ドキュメントのみの更新のためテスト・ビルドは未実行)。
+- 未確認事項・残課題:
+  - なし(事前レビュー・動作確認・最終レビュー・commit / push は後続工程)。
+
+
+## 2026-12-21 モバイルアプリ向け API v1 事前レビュー・動作確認(担当: Antigravity)
+
+- 判定: **合格**（重大度 高・中の指摘なし。低の補足指摘 3 件はいずれもリリースブロッカーではない）
+- 依頼内容: ブランチ `feature/mobile-api` の未コミット変更すべて（サーバー API v1、`/.well-known` 配信、OpenAPI 生成、テスト、ドキュメント）について、実装担当（Codex）とは独立した立場で `docs/mobile-api-design.md`（第 12 節の確定決定事項を含む）に照らしたコードレビュー・ローカル動作確認・ドキュメント整合確認を行う。
+- 変更したファイル:
+  - `docs/agent-notes.md`（本レビュー結果を末尾に追記のみ。コード・他ドキュメントは未変更）
+- コードレビュー結果（観点 (a)〜(g)）:
+  - (a) **Cookie / Bearer 分離**: 適合。`src/server/v1/middleware/require-app-token.ts` は `Authorization: Bearer` のみを読み Cookie を読まない。`src/server/middleware/require-user.ts` は `cl_session` Cookie のみを読み Bearer を読まない。`src/server/index.ts` で `app.route("/api/v1", v1App)` を `skipV1(csrf())`・`skipV1(requireUser)` の前に配置。
+  - (b) **`/api/v1` 配下の認証漏れ**: 適合。`src/server/v1/app.ts` で公開 5 ルート（`GET /auth/config`、`POST /auth/register/{options,verify}`、`POST /auth/login/{options,verify}`）の直後に `v1App.use("*", requireAppToken)` を配置し、残り 17 ルートとフォールバック `v1App.all("*")`（404 JSON）を保護。`/api/v1`・`/api/v1/`・未定義パス・未定義メソッドは未認証 401（`WWW-Authenticate: Bearer` 付き）・認証済み 404 となり Web 側へ落ちない。`secureHeaders` と `Cache-Control: no-store` は `/api/*` 全体（Web・v1）に適用され、`/.well-known/*` には適用されない。
+  - (c) **トークンの保存・期限・失効**: 適合。`cat_` + 32 バイト base64url、`app_tokens.token_hash` には SHA-256 hex のみ保存（平文保存・ログ出力なし）。有効期限 90 日固定（延長なし）、期限切れ（`expiresAt <= now`）は 401。`lastUsedAt` は初回および 1 時間以上経過時のみ更新。`issueAppToken` で期限切れ `app_tokens` / `auth_challenges` を掃除。`DELETE /api/v1/auth/session` は有効トークンのみ削除して 204、期限切れ・無効トークンは 401（第 12 節 #3 どおり）。
+  - (d) **チャレンジの使い捨てと `kind` 検査**: 適合。`consumeChallenge` が `DELETE ... WHERE id = ? AND kind = ? RETURNING *` で原子的に 1 回消費し、期限切れ（5 分超過）・不存在・再利用・`kind` 不一致で `400 challenge_expired`。`challengeId` 欠落は Zod 検証で `400 invalid_request`（第 12 節 #5 どおり）。新規登録（`displayName` あり）とパスキー追加（`displayName === null` かつ `userId === 現在ユーザー`）の取り違え・他人チャレンジ流用も拒否（`400 registration_failed`）。
+  - (e) **RP ID・許可 origin の Web 側非漏洩**: 適合。`src/server/lib/app-origins.ts` は `well-known.ts` と `v1/routes/{auth,me}.ts` からのみ参照。Web 側 `src/server/routes/auth.ts` の `relyingParty(c)` はリクエスト URL のみを使用し、`WEBAUTHN_RP_ID`・`ANDROID_CERT_SHA256` は Web 側に漏れない。`parseAndroidCertFingerprints` の 64 桁 hex / コロン区切り検証・不正値警告除外・大文字正規化・重複排除・`android:apk-key-hash:` base64url 導出も仕様どおり。
+  - (f) **既存 Web の挙動不変**: 適合。既存テスト 3 ファイル（`src/server/routes/{auth,me,checkins}.test.ts`）は無修正のまま全 51 件パス。Web ルートのステータスコード・レスポンス形式・`cl_challenge` Cookie・レート制限キー（`auth:<IP>` / `write:<userId>`）に変更なし。
+  - (g) **テストの十分性（9.1 / 9.2 節）**: 適合。受け入れ条件 9.1 節・9.2 節の観点を網羅し、全 9 ファイル 103 件成功。OpenAPI 生成物 `docs/api/openapi.json` の一致および Swift / Kotlin 生成向け形状も `src/server/v1/openapi.test.ts` で検証済み。
+- ドキュメント整合確認:
+  - `README.md`、`docs/specification.md`、`docs/mobile-api-design.md` を実装および `docs/api/openapi.json` と照合し、主要仕様・22 エンドポイント・環境変数 4 種・`wrangler.jsonc`・`tsconfig.json`・第 12 節決定事項 6 点すべて整合を確認（下記「低」の表記揺れ 1 点のみ）。
+- 指摘一覧:
+  1. **[低] `src/server/v1/auth.test.ts:181-212`・`src/server/v1/me.test.ts:98-127`**: 設計書 9.2 節の必須項目は網羅されているが、(1) `WEBAUTHN_RP_ID` / `ANDROID_CERT_SHA256` 設定時に Web 側 `/api/auth/*` が `WEBAUTHN_RP_ID` を無視し `android:apk-key-hash:` オリジンを拒否することの直接テスト、(2) `POST /api/v1/me/passkeys/verify` の `challengeId` 欠落 `400 invalid_request` の直接テスト（スキーマは `registerVerifyInput` 派生のため挙動は同一）は未追加。コード精査とローカル実動確認で問題ないことは確認済み。
+  2. **[低] `src/server/lib/app-origins.ts:24-26`**: `parseIosAppIds` は重複排除を行っていない（`parseAndroidCertFingerprints` は `Set` で重複排除）。設計書 3.2 節で必須ではないため仕様違反ではないが、設定ミスで同一 App ID を重複記載した場合に AASA の `apps` に重複出力されうる。
+  3. **[低] `docs/mobile-api-design.md:629-637`**: 2.2・2.4 節および実装（`src/server/v1/app.ts:21`）・`docs/api/openapi.json` では全 `401` 応答（`POST /api/v1/auth/login/verify` の `unknown_passkey` / `authentication_failed` / `unknown_user` を含む）に `WWW-Authenticate: Bearer` を付与しているが、6.1 節エラーコード表では `unauthenticated` 行のみに括弧書きがある（軽微な表記揺れ、実装・OpenAPI は RFC 9110 および 2.2・2.4 節と整合）。
+- 実行したコマンドと結果:
+  - `npm run typecheck`: 成功（終了コード 0、型エラーなし）
+  - `npm test`: 成功（9 テストファイル・103 件すべてパス。うち既存 Web テスト 3 ファイル 51 件無修正パス、追加 6 ファイル 52 件パス）
+  - `npm run build`: 成功（`cinemalog` Worker および `client` SPA の本番ビルド完了）
+  - ローカル `wrangler dev`（ビルド済み `dist/cinemalog/wrangler.json` を使用し Static Assets の `single-page-application` + `run_worker_first: ["/api/*", "/.well-known/*"]` を含めて実動確認、確認後に全プロセス停止済み）:
+    - **環境変数未設定（`127.0.0.1:8787`）**:
+      - `GET /` → `200 OK`, `Content-Type: text/html; charset=utf-8`（SPA `index.html` 配信を確認）
+      - `GET /.well-known/apple-app-site-association` → `404 Not Found`, `Content-Type: application/json`, `{"error":"見つかりませんでした","code":"not_found"}`（`index.html` ではない）
+      - `GET /.well-known/assetlinks.json` → `404 Not Found`, `Content-Type: application/json`, `{"error":"見つかりませんでした","code":"not_found"}`（`index.html` ではない）
+      - `GET /api/v1/auth/config` → `200 OK`, `Content-Type: application/json`, `Cache-Control: no-store`, `{"registrationCodeRequired":false}`
+      - `GET /api/v1/me`（未認証）→ `401 Unauthorized`, `Content-Type: application/json`, `WWW-Authenticate: Bearer`, `Cache-Control: no-store`, `{"error":"ログインしてください","code":"unauthenticated"}`
+    - **環境変数ダミー値設定（`127.0.0.1:8788`、`--var` で `IOS_APP_IDS` / `ANDROID_PACKAGE_NAME` / `ANDROID_CERT_SHA256` / `WEBAUTHN_RP_ID` を指定）**:
+      - `GET /.well-known/apple-app-site-association` → `200 OK`, `Content-Type: application/json`, `Cache-Control: public, max-age=300`, `{"webcredentials":{"apps":["ABCDE12345.com.example.cinemalog","ABCDE12345.com.example.cinemalog.dev"]}}`
+      - `GET /.well-known/assetlinks.json` → `200 OK`, `Content-Type: application/json`, `Cache-Control: public, max-age=300`, `relation` 2 要素（`handle_all_urls`, `get_login_creds`）および大文字コロン区切り正規化済み `sha256_cert_fingerprints` を含む JSON を確認
+      - `GET /api/v1/auth/config` → `200 OK`, `Content-Type: application/json`
+      - `GET /api/v1/me`（未認証）→ `401 Unauthorized`, `WWW-Authenticate: Bearer`
+    - **RP ID 分離の実動確認（`127.0.0.1:8789`、`--persist-to .wrangler/state --var WEBAUTHN_RP_ID:cinemalog.example.workers.dev`）**:
+      - `POST /api/v1/auth/login/options` → `200 OK`, `Set-Cookie` なし、`options.rpId === "cinemalog.example.workers.dev"`
+      - `POST /api/auth/login/options`（同一オリジン `Origin` + `Content-Type: application/json`）→ `200 OK`, `Set-Cookie: cl_challenge=...; Path=/api; HttpOnly; SameSite=Strict`, `rpId === "127.0.0.1"`（`WEBAUTHN_RP_ID` が Web 側へ漏れていないことを確認）
+- 未確認事項:
+  - iOS / Android 実機（Associated Domains / Digital Asset Links / Google Statement List API / OS パスキー認証器）での結合確認
+  - Swift / Kotlin の OpenAPI クライアントコード生成の実機検証
+  - Cloudflare 本番環境（`workers.dev` / リモート D1 マイグレーション適用後）での動作確認
+  - `package-lock.json` 追加に伴う `npm audit` 脆弱性（Codex 報告で言及のあった high 4 件）の詳細内訳確認
+- 2026-12-21 追補（担当: Antigravity）: 上記指摘 3 について、`docs/mobile-api-design.md` 6.1 節のエラーコード一覧を修正し、v1 の `401` 応答にはすべて `WWW-Authenticate: Bearer` を付与する旨（`unauthenticated`・`authentication_failed`・`unknown_passkey`・`unknown_user` を含む）を明記した（実装・`docs/api/openapi.json` と整合）。
+
+## 2026-12-21 モバイルアプリ向け API v1 事前レビュー指摘 1・2 対応（担当 Codex）
+
+- `src/server/v1/auth.test.ts` に 2 件追加。両環境変数を設定し、設定済み RP ID とは異なるホストへリクエストした。Web の登録・ログイン・パスキー追加は、オプションにリクエストのホスト名を返し、同じ RP ID で作った応答でも Android のオリジンを拒否し、Web のオリジンを受け入れることを確認。
+- `src/server/v1/me.test.ts` に 1 件追加。v1 のパスキー追加検証に `challengeId` を含めないと `400 invalid_request` を返すことを確認。
+- `src/server/lib/app-origins.ts` で iOS アプリ ID をトリムした後に `Set` で重複排除した。`src/server/lib/app-origins.test.ts` に、重複排除と最初の出現順を確認するテストを 1 件追加。
+- `npm run typecheck` は成功。`npm test` は 9 ファイル・107 件すべて成功（今回追加 4 件、既存 Web テスト 3 ファイル・51 件は無修正）。
