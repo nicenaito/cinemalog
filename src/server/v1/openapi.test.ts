@@ -64,7 +64,7 @@ it("映画 URL と絵文字の制約はパターンを使わずに記述する",
 it("23 の操作と認証境界を記述する", () => {
   const { paths, openapi, info, servers } = generatedSpec;
   expect(openapi).toBe("3.0.3");
-  expect(info).toEqual({ title: "CinemaLog Mobile API", version: "1.0.0" });
+  expect(info).toEqual({ title: "Cinehako Mobile API", version: "1.0.0" });
   expect(servers).toEqual([{ url: "/api/v1" }]);
   const publicOperations = new Set([
     "GET /auth/config", "POST /auth/register/options", "POST /auth/register/verify",

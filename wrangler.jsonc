@@ -1,6 +1,7 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
-  "name": "cinemalog",
+  // Worker 名は公開 URL とパスキーの RP ID になる。公開後は変えない(既存のパスキーが使えなくなる)
+  "name": "cinehako",
   "main": "src/server/index.ts",
   "compatibility_date": "2026-11-09",
   "workers_dev": true,
@@ -17,6 +18,7 @@
   "d1_databases": [
     {
       "binding": "DB",
+      // サービス名の変更前に作成したため旧名のまま(利用者には見えない)
       "database_name": "cinemalog",
       // 本番 D1 の ID(秘密情報ではない)
       "database_id": "40f5e923-dbdf-424b-8095-51c170e13a76",

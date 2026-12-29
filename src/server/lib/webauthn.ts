@@ -13,7 +13,7 @@ import type { Database } from "../db";
 import { authChallenges, passkeys } from "../db/schema";
 import { ApiError } from "./http";
 
-const RP_NAME = "CinemaLog";
+const RP_NAME = "シネハコ";
 export const CHALLENGE_TTL_MS = 5 * 60 * 1000;
 
 type ChallengeKind = "registration" | "authentication";

@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 
 export type Theme = "dark" | "light" | "system";
-const STORAGE_KEY = "cinemalog-theme";
+const STORAGE_KEY = "cinehako-theme";
 const media = () => window.matchMedia("(prefers-color-scheme: light)");
 
 function readStoredTheme(): Theme {
