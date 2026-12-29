@@ -8,8 +8,8 @@
   "compatibility_flags": ["nodejs_compat"],
   "assets": {
     "not_found_handling": "single-page-application",
-    // API リクエストを SPA の index.html に横取りされないよう、/api/* は常に Worker へ
-    "run_worker_first": ["/api/*"]
+    // API とアプリ連携 JSON は常に Worker へ送り、SPA の index.html より先に処理する
+    "run_worker_first": ["/api/*", "/.well-known/*"]
   },
   "observability": {
     "enabled": true
@@ -18,8 +18,8 @@
     {
       "binding": "DB",
       "database_name": "cinemalog",
-      // `wrangler d1 create cinemalog` で作成した ID に置き換える
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      // 本番 D1 の ID(秘密情報ではない)
+      "database_id": "40f5e923-dbdf-424b-8095-51c170e13a76",
       "migrations_dir": "migrations"
     }
   ],
@@ -27,13 +27,13 @@
     {
       // パスキー登録・ログイン(IP 単位)
       "name": "AUTH_RATE_LIMITER",
-      "namespace_id": "1001",
+      "namespace_id": "2001",
       "simple": { "limit": 10, "period": 60 }
     },
     {
       // 投稿・リアクション・映画情報取得(ユーザー単位)
       "name": "WRITE_RATE_LIMITER",
-      "namespace_id": "1002",
+      "namespace_id": "2002",
       "simple": { "limit": 30, "period": 60 }
     }
   ],

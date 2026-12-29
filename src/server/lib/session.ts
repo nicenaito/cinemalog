@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { eq, lte } from "drizzle-orm";
 import type { Context } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import type { Database } from "../db";
@@ -35,13 +35,17 @@ export function setSessionCookie(c: Context, token: string, expiresAt: Date) {
 
 export async function createSession(c: Context, db: Database, userId: string): Promise<void> {
   const token = randomToken();
-  const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
-  await db.insert(sessions).values({
-    id: crypto.randomUUID(),
-    tokenHash: await hashToken(token),
-    userId,
-    expiresAt,
-  });
+  const now = new Date();
+  const expiresAt = new Date(now.getTime() + SESSION_TTL_MS);
+  await db.batch([
+    db.delete(sessions).where(lte(sessions.expiresAt, now)),
+    db.insert(sessions).values({
+      id: crypto.randomUUID(),
+      tokenHash: await hashToken(token),
+      userId,
+      expiresAt,
+    }),
+  ]);
   setSessionCookie(c, token, expiresAt);
 }
 

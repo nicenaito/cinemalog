@@ -1,6 +1,8 @@
 import { createDb, type Database } from "../src/server/db";
-import { authChallenges, checkins, movies, passkeys, reactions, sessions, users } from "../src/server/db/schema";
+import { appTokens, authChallenges, checkins, movies, passkeys, reactions, sessions, users } from "../src/server/db/schema";
 import { SESSION_COOKIE, SESSION_TTL_MS, hashToken, randomToken } from "../src/server/lib/session";
+
+import { APP_TOKEN_PREFIX, APP_TOKEN_TTL_MS } from "../src/server/services/auth";
 
 export { createDb };
 
@@ -9,6 +11,7 @@ export async function clearDatabase(db: Database) {
   await db.delete(checkins);
   await db.delete(movies);
   await db.delete(sessions);
+  await db.delete(appTokens);
   await db.delete(passkeys);
   await db.delete(authChallenges);
   await db.delete(users);
@@ -31,6 +34,25 @@ export async function createSignedInUser(db: Database, displayName?: string, opt
     expiresAt: options.expiresAt ?? new Date(Date.now() + SESSION_TTL_MS),
   });
   return { user, cookie: `${SESSION_COOKIE}=${token}` };
+}
+
+export async function createTestAppToken(
+  db: Database,
+  userId: string,
+  { expiresAt = new Date(Date.now() + APP_TOKEN_TTL_MS), lastUsedAt = null }: {
+    expiresAt?: Date;
+    lastUsedAt?: Date | null;
+  } = {},
+) {
+  const token = APP_TOKEN_PREFIX + randomToken(32);
+  const [row] = await db.insert(appTokens).values({
+    id: crypto.randomUUID(),
+    tokenHash: await hashToken(token),
+    userId,
+    expiresAt,
+    lastUsedAt,
+  }).returning();
+  return { token, headers: { Authorization: `Bearer ${token}` }, row };
 }
 
 export async function createTestPasskey(db: Database, userId: string, id: string = crypto.randomUUID()) {
@@ -90,4 +112,16 @@ export function eigaHtml(meta: { title?: string; image?: string; description?: s
     meta.description && `<meta property="og:description" content="${meta.description}">`,
   ].filter(Boolean);
   return `<!doctype html><html><head>${tags.join("")}</head><body></body></html>`;
+}
+
+/** 既存のユーザーに別端末のセッションを追加する。 */
+export async function createTestSession(db: Database, userId: string, expiresAt = new Date(Date.now() + SESSION_TTL_MS)) {
+  const token = randomToken();
+  const [row] = await db.insert(sessions).values({
+    id: crypto.randomUUID(),
+    tokenHash: await hashToken(token),
+    userId,
+    expiresAt,
+  }).returning();
+  return { row: row!, cookie: `${SESSION_COOKIE}=${token}` };
 }

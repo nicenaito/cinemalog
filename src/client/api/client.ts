@@ -73,6 +73,7 @@ export const api = {
 
   me: () => request<Me>("/api/me"),
   updateMe: (input: { displayName: string }) => patch<Me>("/api/me", input),
+  deleteAccount: () => del<void>("/api/me"),
   passkeys: () => request<{ items: Passkey[] }>("/api/me/passkeys"),
   addPasskeyOptions: () => post<PublicKeyCredentialCreationOptionsJSON>("/api/me/passkeys/options"),
   addPasskeyVerify: (response: RegistrationResponseJSON) => post<void>("/api/me/passkeys/verify", { response }),

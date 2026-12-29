@@ -2,7 +2,7 @@ import { startRegistration } from "@simplewebauthn/browser";
 import { displayNameSchema } from "@shared/schemas";
 import type { Passkey } from "@shared/types";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Cloud, KeyRound, Loader2, Pencil, Plus, Smartphone, Trash2 } from "lucide-react";
 import { useId, useState, type FormEvent } from "react";
 import { toast } from "sonner";
@@ -17,6 +17,7 @@ import {
   AlertDialogFooter,
   AlertDialogHeader,
   AlertDialogTitle,
+  AlertDialogTrigger,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -43,6 +44,7 @@ function SettingsPage() {
       <h1 className="text-2xl font-bold">設定</h1>
       <ProfileCard />
       <PasskeysCard />
+      <DeleteAccountCard />
     </section>
   );
 }
@@ -148,6 +150,76 @@ function PasskeysCard() {
           {add.isPending ? <Loader2 className="animate-spin" /> : <Plus />}
           パスキーを追加
         </Button>
+      </CardContent>
+    </Card>
+  );
+}
+
+function DeleteAccountCard() {
+  const id = useId();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const [confirmation, setConfirmation] = useState("");
+  const remove = useMutation({
+    mutationFn: api.deleteAccount,
+    onSuccess: async () => {
+      queryClient.clear();
+      await navigate({ to: "/login", replace: true });
+      toast.success("退会しました");
+    },
+  });
+  const canSubmit = confirmation.trim() === "退会" && !remove.isPending;
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (remove.isPending) return;
+    setOpen(nextOpen);
+    if (!nextOpen) {
+      setConfirmation("");
+      remove.reset();
+    }
+  }
+
+  return (
+    <Card className="bg-card/80">
+      <CardHeader>
+        <CardTitle>退会</CardTitle>
+        <CardDescription>アカウントと自分の投稿を削除します。</CardDescription>
+      </CardHeader>
+      <CardContent>
+        <AlertDialog open={open} onOpenChange={handleOpenChange}>
+          <AlertDialogTrigger asChild>
+            <Button variant="destructive">退会する</Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>退会しますか？</AlertDialogTitle>
+              <AlertDialogDescription>
+                自分の投稿、その投稿に付いた他の人のリアクション、自分が付けたリアクションが削除されます。
+                この操作は取り消せません。端末に残ったパスキーは、端末の設定から削除してください。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <form
+              className="space-y-4"
+              onSubmit={(event) => {
+                event.preventDefault();
+                if (canSubmit) remove.mutate();
+              }}
+            >
+              <div className="space-y-2">
+                <Label htmlFor={id}>確認のため「退会」と入力してください</Label>
+                <Input id={id} autoComplete="off" value={confirmation} onChange={(event) => setConfirmation(event.target.value)} disabled={remove.isPending} />
+              </div>
+              {remove.error && <p className="text-destructive text-sm" role="alert">{remove.error.message}</p>}
+              <AlertDialogFooter>
+                <AlertDialogCancel type="button" disabled={remove.isPending}>キャンセル</AlertDialogCancel>
+                <Button type="submit" variant="destructive" disabled={!canSubmit}>
+                  {remove.isPending && <Loader2 className="animate-spin" />}
+                  退会する
+                </Button>
+              </AlertDialogFooter>
+            </form>
+          </AlertDialogContent>
+        </AlertDialog>
       </CardContent>
     </Card>
   );

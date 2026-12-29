@@ -9,6 +9,10 @@ declare global {
       WRITE_RATE_LIMITER?: RateLimit;
       REGISTRATION_CODE?: string;
       MOVIE_CACHE_TTL_SECONDS?: string;
+      WEBAUTHN_RP_ID?: string;
+      IOS_APP_IDS?: string;
+      ANDROID_PACKAGE_NAME?: string;
+      ANDROID_CERT_SHA256?: string;
       TEST_MIGRATIONS: import("cloudflare:test").D1Migration[];
     }
   }
