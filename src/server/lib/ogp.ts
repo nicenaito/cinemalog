@@ -55,7 +55,7 @@ export async function fetchEigaOgp(url: string): Promise<Ogp> {
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     const response = await fetch(current, {
       redirect: "manual",
-      headers: { "user-agent": "CinemaLogBot/1.0", accept: "text/html" },
+      headers: { "user-agent": "CinehakoBot/1.0", accept: "text/html" },
     });
 
     if (response.status >= 300 && response.status < 400) {

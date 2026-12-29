@@ -11,7 +11,7 @@
       (() => {
         let theme = "dark";
         try {
-          const stored = localStorage.getItem("cinemalog-theme");
+          const stored = localStorage.getItem("cinehako-theme");
           if (stored === "dark" || stored === "light" || stored === "system") theme = stored;
         } catch {}
         if (theme === "system") theme = matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
@@ -19,7 +19,7 @@
         document.documentElement.style.colorScheme = theme;
       })();
     </script>
-    <title>CinemaLog</title>
+    <title>シネハコ（Cinehako）</title>
   </head>
   <body>
     <div id="root"></div>

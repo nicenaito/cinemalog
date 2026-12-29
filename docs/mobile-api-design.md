@@ -1,4 +1,4 @@
-# CinemaLog モバイルアプリ向けサーバー API v1 設計書
+# シネハコ（Cinehako）モバイルアプリ向けサーバー API v1 設計書
 
 最終更新: 2026-12-26  
 ステータス: 設計書（確定: architect 設計判断の清書・外部仕様原文確認・残論点決定済み）  
@@ -12,7 +12,7 @@
 
 ### 1.1 目的と位置づけ
 
-CinemaLog のネイティブモバイルアプリ（iOS: Swift、Android: Kotlin）から利用するバージョン付き JSON API（`/api/v1/*`）およびネイティブパスキー連携用の well-known エンドポイント（`/.well-known/*`）を提供する。  
+シネハコ（Cinehako）のネイティブモバイルアプリ（iOS: Swift、Android: Kotlin）から利用するバージョン付き JSON API（`/api/v1/*`）およびネイティブパスキー連携用の well-known エンドポイント（`/.well-known/*`）を提供する。  
 既存の Cloudflare Workers / Hono / D1 + Drizzle / SimpleWebAuthn 構成のまま 1 Worker に同居させ、既存の Web 用 API（`/api/*`）とは名前空間と認証方式（Web: Cookie セッション、v1: Bearer トークン）を完全に分離しつつ、業務ロジックを `src/server/services/` に抽出して共有する。
 
 ### 1.2 ユーザー決定事項（2026-12-21）
@@ -21,7 +21,7 @@ CinemaLog のネイティブモバイルアプリ（iOS: Swift、Android: Kotlin
 |---|---|
 | アプリ形態 | iOS（Swift）と Android（Kotlin）のネイティブアプリを別々に開発する。アプリ本体は別リポジトリで後から作成する |
 | 今回の対応範囲 | **サーバー側 API まで**（`/api/v1/*`、`/.well-known/*`、OpenAPI 仕様生成、関連テスト・ドキュメント） |
-| 公開ドメイン | `workers.dev` のまま運用する（`cinemalog.<サブドメイン>.workers.dev`。サブドメイン名は未確定） |
+| 公開ドメイン | `workers.dev` のまま運用する（`cinehako.<サブドメイン>.workers.dev`。サブドメイン名は未確定） |
 | 機能範囲 | **現行 Web と同じ機能**。初版では新機能を追加しない方針とした（後続の 2026-12-26 追加決定で、Web・v1 双方への書き込み系 `429` レート制限追加と退会 `DELETE /api/me`・`DELETE /api/v1/me` の新設の 2 点のみ追加。第 13 節参照） |
 
 ### 1.3 設計判断サマリ
@@ -311,7 +311,7 @@ app.route("/api", checkinRoutes);
   - **未設定時**:
     - Web と同じくリクエスト URL から決める（`rpID = url.hostname`、`origins = [url.origin, ...androidOrigins]`）。これによりローカル開発（`http://localhost:5173`）やテスト（`http://localhost`）が追加設定なしで動作する。
 - **Web の `/api/*`** は引き続きリクエスト先ホスト名・オリジンから決める（`preview_urls: true` の Preview URL で Web がそのまま動くようにするため）。
-- 本番で `WEBAUTHN_RP_ID` を Web 本番ドメイン（例: `cinemalog.<サブドメイン>.workers.dev`）と揃えることで、**Web で作成したパスキーをアプリでも、アプリで作成したパスキーを Web でもそのまま使える**。
+- 本番で `WEBAUTHN_RP_ID` を Web 本番ドメイン（例: `cinehako.<サブドメイン>.workers.dev`）と揃えることで、**Web で作成したパスキーをアプリでも、アプリで作成したパスキーを Web でもそのまま使える**。
 
 #### 外部仕様の公式原文確認結果（RP ID・PSL・Related Origin Requests）
 
@@ -325,7 +325,7 @@ app.route("/api", checkinRoutes);
    - 根拠 URL: https://publicsuffix.org/list/public_suffix_list.dat （GitHub ミラー: https://github.com/publicsuffix/list/blob/main/public_suffix_list.dat ）
    - 確認結果:
      - `public_suffix_list.dat` の Private Domains（Cloudflare, Inc. セクション）に `workers.dev` が単独エントリとして収載されている（`pages.dev`、`r2.dev` 等と並列）。
-     - したがって、`workers.dev` 自体は RP ID にできないが、`<サブドメイン>.workers.dev` が registrable domain（eTLD+1）となり、**`cinemalog.<サブドメイン>.workers.dev` は有効な RP ID として使用可能**である（設計判断と一致）。
+     - したがって、`workers.dev` 自体は RP ID にできないが、`<サブドメイン>.workers.dev` が registrable domain（eTLD+1）となり、**`cinehako.<サブドメイン>.workers.dev` は有効な RP ID として使用可能**である（設計判断と一致）。
 3. **ドメイン変更リスクと Related Origin Requests（ROR）**（確認済み）:
    - 根拠 URL:
      - https://www.w3.org/TR/webauthn-3/#sctn-validating-origin
@@ -344,7 +344,7 @@ app.route("/api", checkinRoutes);
 - ステータス・ヘッダー:
   - 設定済み: `200 OK`、`Content-Type: application/json; charset=utf-8`（または `application/json`）、`Cache-Control: public, max-age=300`、リダイレクトなし、非署名プレーン JSON。
   - 未設定（`IOS_APP_IDS` 未設定、またはトリム後に有効要素が 0 件）: `404 Not Found`、`{ "error": "見つかりませんでした", "code": "not_found" }`。
-- 環境変数: `IOS_APP_IDS`（カンマ区切り。例: `ABCDE12345.com.example.cinemalog,ABCDE12345.com.example.cinemalog.dev`。本番版・開発版を複数指定可能。前後の空白はトリムし空要素は無視）。
+- 環境変数: `IOS_APP_IDS`（カンマ区切り。例: `ABCDE12345.com.example.cinehako,ABCDE12345.com.example.cinehako.dev`。本番版・開発版を複数指定可能。前後の空白はトリムし空要素は無視）。
 - レスポンス JSON 形式:
   ```json
   {
@@ -381,7 +381,7 @@ app.route("/api", checkinRoutes);
   - 設定済み: HTTP `200 OK`、`Content-Type: application/json`（または `application/json; charset=utf-8`）、`Cache-Control: public, max-age=300`、リダイレクトなし。
   - 未設定（`ANDROID_PACKAGE_NAME` が未設定/空、または `ANDROID_CERT_SHA256` が未設定/有効なフィンガープリントが 0 件）: `404 Not Found`、`{ "error": "見つかりませんでした", "code": "not_found" }`。
 - 環境変数:
-  - `ANDROID_PACKAGE_NAME`（単一文字列、前後トリム。例: `com.example.cinemalog`）
+  - `ANDROID_PACKAGE_NAME`（単一文字列、前後トリム。例: `com.example.cinehako`）
   - `ANDROID_CERT_SHA256`（カンマ区切り、`AA:BB:...` 形式。debug 鍵・アップロード鍵・Play App Signing 配布鍵を複数指定可能。不正値の要素は無視して警告ログを出力する）
 - レスポンス JSON 形式:
   ```json
@@ -1032,7 +1032,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
       return v1App.getOpenAPIDocument({
         openapi: "3.0.3",
         info: {
-          title: "CinemaLog Mobile API",
+          title: "Cinehako Mobile API",
           version: "1.0.0",
         },
         servers: [{ url: "/api/v1" }],
@@ -1215,7 +1215,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 | Apple CDN と `?mode=developer` 条件 | iOS 14+ / macOS 11+ は Apple CDN (`app-site-association.cdn-apple.com`) 経由。`?mode=developer` は「Development-signed プロファイル」かつ「実機の設定 > デベロッパ > Associated Domains Development を ON」で有効（提出時は除去） | https://developer.apple.com/documentation/xcode/supporting-associated-domains |
 | Android `assetlinks.json` 形式と配信要件 | HTTPS、`Content-Type: application/json`、リダイレクトなし HTTP `200 OK`。パスキー利用時のドメイン所有権検証のため `relation` に `delegate_permission/common.handle_all_urls` と `delegate_permission/common.get_login_creds` の 2 要素を併記（第 12 節 #1 参照） | https://developer.android.com/identity/credential-manager/prerequisites <br> https://developer.android.com/identity/passkeys/create-passkeys |
 | Google Statement List API | `GET https://digitalassetlinks.googleapis.com/v1/statements:list?source.web.site=https://<host>&relation=<relation>` で Google 側の取得・解釈を検証可能 | https://developers.google.com/digital-asset-links/v1/statements |
-| `workers.dev` の Public Suffix List 収載 | `public_suffix_list.dat` の Private Domains（Cloudflare, Inc.）に `workers.dev` が収載。`workers.dev` 自体は RP ID 不可、`cinemalog.<サブドメイン>.workers.dev` は RP ID 可 | https://publicsuffix.org/list/public_suffix_list.dat <br> https://github.com/publicsuffix/list/blob/main/public_suffix_list.dat |
+| `workers.dev` の Public Suffix List 収載 | `public_suffix_list.dat` の Private Domains（Cloudflare, Inc.）に `workers.dev` が収載。`workers.dev` 自体は RP ID 不可、`cinehako.<サブドメイン>.workers.dev` は RP ID 可 | https://publicsuffix.org/list/public_suffix_list.dat <br> https://github.com/publicsuffix/list/blob/main/public_suffix_list.dat |
 | WebAuthn RP ID 規則と Related Origin Requests | RP ID は有効なドメイン文字列で effective domain 一致または registrable domain suffix（Public Suffix 不可）。ROR (`/.well-known/webauthn`) は Web ブラウザ間向けであり、ネイティブアプリは AASA / `assetlinks.json` で RP ID に直接紐づく | https://www.w3.org/TR/webauthn-3/#rp-id <br> https://www.w3.org/TR/webauthn-3/#sctn-validating-origin |
 | `@simplewebauthn/server` `expectedOrigin` 配列 | `string \| string[]` を受理（設計判断時に Opus が型定義確認済み） | https://simplewebauthn.dev/docs/packages/server |
 

@@ -1,4 +1,4 @@
-# CinemaLog
+# シネハコ（Cinehako）
 
 観た映画と映画館を記録して、みんなと感想を共有するチェックインサービス。
 映画.com の作品 URL から作品情報を取り込み、★評価・感想・絵文字リアクションで交流できます。ログインはパスキー。
@@ -35,7 +35,7 @@ UI 部品の追加は `npx shadcn@latest add <component>`(生成先は `src/clie
 ## 初回デプロイ
 
 ```sh
-npx wrangler d1 create cinemalog          # 出力された database_id を wrangler.jsonc に書く
+npx wrangler d1 create cinemalog          # DB 名は旧サービス名のまま。作成済みなら不要。出力された database_id を wrangler.jsonc に書く
 npx wrangler secret put REGISTRATION_CODE # 招待制にする場合のみ
 npm run deploy
 ```
@@ -62,14 +62,14 @@ npm run openapi:generate
 
 | 変数名 | 意味 | 設定例 |
 | --- | --- | --- |
-| `WEBAUTHN_RP_ID` | アプリ向け WebAuthn 検証で固定する RP ID。未設定時はリクエスト先ホスト名を使用。Web 本番ドメインと揃えることで Web・アプリ間で同じパスキーを共用できる | `cinemalog.<サブドメイン>.workers.dev` |
-| `IOS_APP_IDS` | `/.well-known/apple-app-site-association` に配信する `<TeamID>.<BundleID>`(カンマ区切りで本番・開発版を複数指定可) | `ABCDE12345.com.example.cinemalog` |
-| `ANDROID_PACKAGE_NAME` | `/.well-known/assetlinks.json` に配信する Android パッケージ名 | `com.example.cinemalog` |
+| `WEBAUTHN_RP_ID` | アプリ向け WebAuthn 検証で固定する RP ID。未設定時はリクエスト先ホスト名を使用。Web 本番ドメインと揃えることで Web・アプリ間で同じパスキーを共用できる | `cinehako.<サブドメイン>.workers.dev` |
+| `IOS_APP_IDS` | `/.well-known/apple-app-site-association` に配信する `<TeamID>.<BundleID>`(カンマ区切りで本番・開発版を複数指定可) | `ABCDE12345.com.example.cinehako` |
+| `ANDROID_PACKAGE_NAME` | `/.well-known/assetlinks.json` に配信する Android パッケージ名 | `com.example.cinehako` |
 | `ANDROID_CERT_SHA256` | Android 署名証明書の SHA-256 フィンガープリント(`AA:BB:...` またはコロンなし 64 桁 hex、カンマ区切りで複数指定可)。`assetlinks.json` の配信と WebAuthn の `android:apk-key-hash:` 許可オリジン導出の両方に使用 | `AA:BB:...` |
 
 ### アプリ向けパスキー設定の手順
 
-1. 公開ドメイン(例: `cinemalog.<サブドメイン>.workers.dev`)を確定し、`wrangler.jsonc` の `vars.WEBAUTHN_RP_ID` に設定する(確定するまでは未設定のままにする)。
+1. 公開ドメイン(例: `cinehako.<サブドメイン>.workers.dev`)を確定し、`wrangler.jsonc` の `vars.WEBAUTHN_RP_ID` に設定する(確定するまでは未設定のままにする)。
 2. **iOS**: `vars.IOS_APP_IDS` に `<TeamID>.<BundleID>` を設定してデプロイし、`https://<host>/.well-known/apple-app-site-association` がリダイレクトなしの HTTP `200`・`Content-Type: application/json` で返ることを確認する。アプリ側の Associated Domains に `webcredentials:<host>` を設定する(開発中に Apple CDN キャッシュを回避する場合は `?mode=developer` と開発用署名、実機の「設定 > デベロッパ > Associated Domains Development」ON を使用し、App Store 提出前に外す)。
 3. **Android**: `vars.ANDROID_PACKAGE_NAME` と `vars.ANDROID_CERT_SHA256`(debug 鍵・アップロード鍵・Google Play App Signing のアプリ署名鍵など必要な鍵をすべてカンマ区切りで列挙)を設定してデプロイし、`https://<host>/.well-known/assetlinks.json` がリダイレクトなしの HTTP `200`・`Content-Type: application/json` で返ること、および Google Digital Asset Links の Statement List API で取得・解釈されることを確認する。
 

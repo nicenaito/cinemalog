@@ -5,7 +5,7 @@ import app from "../index";
 
 const applePath = "/.well-known/apple-app-site-association";
 const androidPath = "/.well-known/assetlinks.json";
-const packageName = "com.example.cinemalog";
+const packageName = "com.example.cinehako";
 const cert = "ab".repeat(32);
 const otherCert = Array(32).fill("cd").join(":");
 
@@ -31,8 +31,8 @@ async function expectNotFound(response: Response) {
 }
 
 it.each([
-  ["TEAM.com.example.cinemalog", ["TEAM.com.example.cinemalog"]],
-  [" TEAM.com.example.cinemalog, ,TEAM.com.example.cinemalog.dev ", ["TEAM.com.example.cinemalog", "TEAM.com.example.cinemalog.dev"]],
+  ["TEAM.com.example.cinehako", ["TEAM.com.example.cinehako"]],
+  [" TEAM.com.example.cinehako, ,TEAM.com.example.cinehako.dev ", ["TEAM.com.example.cinehako", "TEAM.com.example.cinehako.dev"]],
 ])("IOS_APP_IDS が設定済みなら AASA を JSON で配信する", async (ids, apps) => {
   const response = await request(applePath, { IOS_APP_IDS: ids });
   expectPublicJson(response);
