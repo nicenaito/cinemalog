@@ -46,11 +46,16 @@ function FieldError({ id, message }: { id: string; message?: string }) {
 
 function MoviePreviewCard({ movie }: { movie: Movie }) {
   return (
-    <div className="bg-muted/40 animate-in fade-in zoom-in-95 flex gap-3 rounded-lg border p-3 duration-200">
-      <Poster src={movie.imageUrl} title={movie.title} className="w-16" />
-      <div className="min-w-0 space-y-1">
-        <p className="font-semibold leading-snug">{movie.title}</p>
-        {movie.description && <p className="text-muted-foreground line-clamp-3 text-xs leading-relaxed">{movie.description}</p>}
+    <div className="record-box">
+      <p className="box-label">作品</p>
+      <div className="flex items-start gap-3 p-3.5">
+        <Poster src={movie.imageUrl} title={movie.title} className="w-16" decorative />
+        <div className="min-w-0 space-y-1">
+          <p className="leading-snug font-extrabold wrap-break-word">{movie.title}</p>
+          {movie.description && (
+            <p className="line-clamp-3 text-[0.8125rem] leading-[1.7] wrap-break-word text-muted-foreground">{movie.description}</p>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -115,12 +120,14 @@ export function CheckinForm({ mode, initial, movie, submitLabel, pending, onSubm
   });
 
   return (
-    <form onSubmit={handleSubmit} className="space-y-6" noValidate>
+    <form onSubmit={handleSubmit} className="record-box box-body space-y-6 px-[min(0.875rem,5.625vw)] sm:px-5" noValidate>
       {mode === "create" ? (
         <div className="space-y-2">
-          <Label htmlFor={`${id}-movieUrl`}>映画.com の作品ページ URL</Label>
+          <Label htmlFor={`${id}-movieUrl`}>映画.com の作品ページ URL <span className="text-xs text-muted-foreground">必須</span></Label>
           <Input
             {...field("movieUrl")}
+            aria-required
+            aria-describedby={[`${id}-movieUrl-help`, errors.movieUrl && `${id}-movieUrl-error`].filter(Boolean).join(" ")}
             type="url"
             inputMode="url"
             autoComplete="off"
@@ -133,20 +140,27 @@ export function CheckinForm({ mode, initial, movie, submitLabel, pending, onSubm
               setTimeout(() => loadPreview(text), 0);
             }}
           />
+          <p id={`${id}-movieUrl-help`} className="text-[0.8125rem] text-muted-foreground">
+            映画.com で作品ページを開き、URL を貼り付けます
+          </p>
+          <div role="status" className="empty:m-0">
+            {preview.isPending && (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 aria-hidden className="size-4 animate-spin" /> 作品情報を取得しています…
+              </p>
+            )}
+          </div>
           <FieldError id={`${id}-movieUrl-error`} message={errors.movieUrl} />
-          {preview.isPending && (
-            <p className="text-muted-foreground flex items-center gap-2 text-sm">
-              <Loader2 className="size-4 animate-spin" /> 作品情報を取得しています…
-            </p>
-          )}
+          {shownMovie && <MoviePreviewCard movie={shownMovie} />}
         </div>
       ) : null}
-      {shownMovie && <MoviePreviewCard movie={shownMovie} />}
+      {mode === "edit" && shownMovie && <MoviePreviewCard movie={shownMovie} />}
 
       <div className="space-y-2">
-        <Label htmlFor={`${id}-theaterName`}>映画館</Label>
+        <Label htmlFor={`${id}-theaterName`}>映画館 <span className="text-xs text-muted-foreground">必須</span></Label>
         <Input
           {...field("theaterName")}
+          aria-required
           placeholder="例: TOHOシネマズ 新宿"
           autoComplete="off"
           value={values.theaterName}
@@ -156,12 +170,13 @@ export function CheckinForm({ mode, initial, movie, submitLabel, pending, onSubm
       </div>
 
       <div className="space-y-2">
-        <Label htmlFor={`${id}-watchedOn`}>鑑賞日</Label>
+        <Label htmlFor={`${id}-watchedOn`}>鑑賞日 <span className="text-xs text-muted-foreground">必須</span></Label>
         <Input
           {...field("watchedOn")}
+          aria-required
           type="date"
           max={todayJst()}
-          className="w-auto"
+          className="w-auto max-w-full px-[min(0.75rem,3.75vw)] text-[length:min(1rem,8.75vw)] sm:text-sm"
           value={values.watchedOn}
           onChange={(event) => set("watchedOn", event.target.value)}
         />
@@ -169,13 +184,16 @@ export function CheckinForm({ mode, initial, movie, submitLabel, pending, onSubm
       </div>
 
       <div className="space-y-1">
-        <span className="text-sm font-medium">評価</span>
-        <StarInput value={values.rating} onChange={(rating) => set("rating", rating)} />
+        <div className="flex items-center gap-2 text-sm font-medium">
+          <span id={`${id}-rating-label`}>評価</span>
+          <span className="text-xs text-muted-foreground">任意</span>
+        </div>
+        <StarInput labelledBy={`${id}-rating-label`} value={values.rating} onChange={(rating) => set("rating", rating)} />
       </div>
 
       <div className="space-y-2">
         <div className="flex items-baseline justify-between">
-          <Label htmlFor={`${id}-review`}>感想</Label>
+          <Label htmlFor={`${id}-review`}>感想 <span className="text-xs text-muted-foreground">任意</span></Label>
           <span className={values.review.length > REVIEW_MAX ? "text-destructive text-xs" : "text-muted-foreground text-xs"}>
             {values.review.length} / {REVIEW_MAX}
           </span>
@@ -183,16 +201,16 @@ export function CheckinForm({ mode, initial, movie, submitLabel, pending, onSubm
         <Textarea
           {...field("review")}
           rows={6}
-          placeholder="どうでしたか?(任意)"
+          placeholder="どうでしたか?"
           value={values.review}
           onChange={(event) => set("review", event.target.value)}
         />
         <FieldError id={`${id}-review-error`} message={errors.review} />
       </div>
 
-      <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+      <div className="flex flex-col gap-2 sm:flex-row sm:justify-end">
         {onCancel && (
-          <Button type="button" variant="ghost" onClick={onCancel}>
+          <Button type="button" variant="ghost" size="lg" className="hidden sm:inline-flex" onClick={onCancel}>
             キャンセル
           </Button>
         )}
@@ -200,6 +218,11 @@ export function CheckinForm({ mode, initial, movie, submitLabel, pending, onSubm
           {pending && <Loader2 className="animate-spin" />}
           {submitLabel}
         </Button>
+        {onCancel && (
+          <Button type="button" variant="ghost" size="lg" className="sm:hidden" onClick={onCancel}>
+            キャンセル
+          </Button>
+        )}
       </div>
     </form>
   );

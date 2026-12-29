@@ -3,32 +3,25 @@ import { displayNameSchema } from "@shared/schemas";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { Fingerprint, KeyRound, Loader2, TriangleAlert } from "lucide-react";
-import { useId, useState, type FormEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from "react";
 import { api } from "@/api/client";
 import { authConfigQuery, meQuery, queryClient } from "@/api/queries";
-import { Logo } from "@/components/AppHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { safeRedirect } from "@/lib/safe-redirect";
 import { passkeyErrorMessage } from "@/lib/webauthn";
-import { cn } from "@/lib/utils";
 
-/**
- * 同一オリジンのパスだけを戻り先として受け付ける(オープンリダイレクト対策)。
- * ルート定義は初期バンドルに入るため、zod を使わずに検証する。
- */
 function validateSearch(search: Record<string, unknown>): { redirect?: string } {
-  const value = search.redirect;
-  return typeof value === "string" && value.startsWith("/") && !value.startsWith("//") && !value.startsWith("/\\")
-    ? { redirect: value }
-    : {};
+  // 元の検索パラメータにマージされるため、不正値も明示的に上書きする。
+  return { redirect: safeRedirect(search.redirect, window.location.origin) };
 }
 
 export const Route = createFileRoute("/login")({
   validateSearch,
   beforeLoad: async ({ context, search }) => {
     const me = await context.queryClient.ensureQueryData(meQuery).catch(() => null);
-    if (me) throw redirect({ href: search.redirect ?? "/" });
+    if (me) throw redirect({ href: safeRedirect(search.redirect, window.location.origin) ?? "/" });
   },
   component: LoginPage,
 });
@@ -37,52 +30,72 @@ type Mode = "login" | "register";
 
 function LoginPage() {
   const [mode, setMode] = useState<Mode>("login");
+  const config = useQuery(authConfigQuery).data;
   const supported = typeof window !== "undefined" && browserSupportsWebAuthn();
+  const nameInput = useRef<HTMLInputElement>(null);
+  const registerButton = useRef<HTMLButtonElement>(null);
+  const hasSwitched = useRef(false);
+
+  useLayoutEffect(() => {
+    if (!hasSwitched.current) return;
+    (mode === "register" ? nameInput.current : registerButton.current)?.focus();
+  }, [mode]);
+
+  function switchMode(next: Mode) {
+    hasSwitched.current = true;
+    setMode(next);
+  }
 
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center px-4 py-10">
-      <div className="mb-8 flex flex-col items-center gap-3 text-center">
-        <Logo />
-        <p className="text-muted-foreground text-balance">
-          観た映画と映画館を記録して、
-          <wbr />
-          みんなと感想を分かち合おう。
-        </p>
-      </div>
-
-      <div className="bg-card/80 w-full max-w-sm rounded-2xl border p-6 shadow-xl backdrop-blur-sm">
-        <div className="bg-muted mb-6 grid grid-cols-2 gap-1 rounded-lg p-1" role="tablist">
-          {(["login", "register"] as const).map((value) => (
-            <button
-              key={value}
-              type="button"
-              role="tab"
-              aria-selected={mode === value}
-              onClick={() => setMode(value)}
-              className={cn(
-                "rounded-md py-1.5 text-sm font-medium transition-colors",
-                mode === value ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
-              )}
-            >
-              {value === "login" ? "ログイン" : "新規登録"}
-            </button>
-          ))}
+    <main className="flex min-h-dvh flex-col lg:grid lg:grid-cols-2">
+      <div className="flex min-w-0 flex-1 flex-col justify-between gap-[clamp(12px,4dvh,56px)] bg-lid pt-[clamp(12px,4dvh,48px)] pb-6 text-lid-foreground lg:pb-12">
+        <div aria-hidden className="flex h-[clamp(96px,24dvh,220px)] items-center">
+          <div className="relative flex h-[84%] w-[72%] max-w-md items-center border-y-[clamp(8px,2dvh,16px)] border-r-[clamp(8px,2dvh,16px)] border-lid-foreground">
+            <div className="h-[72%] w-4/5 bg-lamp" />
+          </div>
         </div>
-
-        {!supported ? (
-          <p className="text-destructive flex gap-2 text-sm">
-            <TriangleAlert className="size-4 shrink-0" />
-            このブラウザはパスキーに対応していません。最新の Safari・Chrome・Edge・Firefox をお使いください。
+        <div className="space-y-3 px-6 lg:px-12">
+          <p className="text-2xl font-extrabold">シネハコ</p>
+          <h1 className="text-[1.75rem] leading-[1.4] font-extrabold sm:text-[2.125rem]">
+            観た映画を、<br />仲間とひとつの<br />ハコに。
+          </h1>
+          <p className="text-[0.9375rem] leading-[1.7]">
+            映画館で観た一本を、<br className="sm:hidden" /><wbr />感想といっしょに残せます。
           </p>
-        ) : mode === "login" ? (
-          <LoginPanel />
-        ) : (
-          <RegisterPanel />
-        )}
+        </div>
       </div>
-      <p className="text-muted-foreground mt-6 max-w-sm text-center text-xs leading-relaxed">
-        パスキーは、パスワードの代わりに端末の指紋・顔認証・画面ロックでログインする仕組みです。
-      </p>
+
+      <div className="flex min-w-0 items-center justify-center bg-card px-6 py-5 text-card-foreground sm:py-8">
+        <div className="w-full max-w-sm space-y-3">
+          {mode === "login" ? (
+            <>
+              {supported ? (
+                <div className="space-y-2">
+                  <LoginPanel />
+                  <Button ref={registerButton} size="lg" variant="outline" className="w-full" onClick={() => switchMode("register")}>
+                    {config?.registrationCodeRequired ? "招待コードで新規登録" : "新規登録"}
+                  </Button>
+                </div>
+              ) : (
+                <p className="flex gap-2 text-sm text-destructive">
+                  <TriangleAlert aria-hidden className="size-4 shrink-0" />
+                  このブラウザはパスキーに対応していません。最新の Safari・Chrome・Edge・Firefox をお使いください。
+                </p>
+              )}
+              <p className="text-[0.8125rem] leading-[1.7] text-muted-foreground">
+                パスキーは、パスワードの代わりに端末の指紋・顔認証・画面ロックでログインする仕組みです。
+              </p>
+            </>
+          ) : (
+            <>
+              <RegisterPanel registrationCodeRequired={config?.registrationCodeRequired} nameRef={nameInput} />
+              <Button size="lg" variant="ghost" className="w-full" onClick={() => switchMode("login")}>
+                ログインに戻る
+              </Button>
+            </>
+          )}
+        </div>
+      </div>
     </main>
   );
 }
@@ -92,7 +105,7 @@ function useAfterSignIn() {
   const { redirect: redirectTo } = Route.useSearch();
   return async (me: Awaited<ReturnType<typeof api.me>>) => {
     queryClient.setQueryData(meQuery.queryKey, me);
-    await navigate({ href: redirectTo ?? "/" });
+    await navigate({ href: safeRedirect(redirectTo, window.location.origin) ?? "/" });
   };
 }
 
@@ -125,10 +138,12 @@ function LoginPanel() {
   );
 }
 
-function RegisterPanel() {
+function RegisterPanel({ registrationCodeRequired, nameRef }: {
+  registrationCodeRequired?: boolean;
+  nameRef: Ref<HTMLInputElement>;
+}) {
   const id = useId();
   const afterSignIn = useAfterSignIn();
-  const config = useQuery(authConfigQuery).data;
   const [displayName, setDisplayName] = useState("");
   const [registrationCode, setRegistrationCode] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -162,6 +177,7 @@ function RegisterPanel() {
       <div className="space-y-2">
         <Label htmlFor={`${id}-name`}>表示名</Label>
         <Input
+          ref={nameRef}
           id={`${id}-name`}
           autoComplete="nickname"
           maxLength={40}
@@ -170,7 +186,7 @@ function RegisterPanel() {
           onChange={(event) => setDisplayName(event.target.value)}
         />
       </div>
-      {config?.registrationCodeRequired && (
+      {registrationCodeRequired && (
         <div className="space-y-2">
           <Label htmlFor={`${id}-code`}>招待コード</Label>
           <Input

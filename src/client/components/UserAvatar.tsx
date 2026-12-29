@@ -15,7 +15,7 @@ export function UserAvatar({ user, className }: { user: UserSummary; className?:
     <Avatar className={cn("size-9", className)}>
       <AvatarFallback
         className="font-semibold text-white"
-        style={{ background: `linear-gradient(135deg, oklch(0.6 0.14 ${hue}), oklch(0.45 0.14 ${(hue + 40) % 360}))` }}
+        style={{ background: `oklch(0.48 0.12 ${hue})` }}
       >
         {Array.from(user.displayName)[0] ?? "?"}
       </AvatarFallback>
