@@ -116,8 +116,9 @@ export function registerCheckinRoutes(app: OpenAPIHono<Env>) {
     path: "/checkins/{id}",
     operationId: "deleteCheckin",
     security: bearerSecurity,
+    middleware: writeLimit,
     request: { params: idParams },
-    responses: { 204: noContent, 401: unauthenticated, 403: forbidden, 404: notFoundResponse },
+    responses: { 204: noContent, 401: unauthenticated, 403: forbidden, 404: notFoundResponse, 429: rateLimited },
   }), async (c) => {
     await deleteCheckin(createDb(c.env.DB), { userId: c.get("user").id, checkinId: c.req.valid("param").id });
     return c.body(null, 204);
@@ -148,12 +149,14 @@ export function registerCheckinRoutes(app: OpenAPIHono<Env>) {
     path: "/checkins/{id}/reactions/{emoji}",
     operationId: "removeReaction",
     security: bearerSecurity,
+    middleware: writeLimit,
     request: { params: reactionParams },
     responses: {
       200: jsonResponse("現在のリアクション集計", reactionsSchema),
       400: invalidRequest,
       401: unauthenticated,
       404: notFoundResponse,
+      429: rateLimited,
     },
   }), async (c) => {
     const { id, emoji } = c.req.valid("param");

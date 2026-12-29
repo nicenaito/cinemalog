@@ -30,11 +30,12 @@
   - `REGISTRATION_CODE` が設定されていれば招待コードの一致を求める(未設定なら誰でも登録可。アプリからの新規登録も Web と同じ条件)
 - **ログイン**: discoverable credential を使い、ユーザー名の入力なしでパスキーを選んでログイン
 - **パスキー管理**(設定画面): 一覧・追加・名前変更・削除。最後の 1 つは削除できない
+- **退会**(設定画面): `DELETE /api/me`(アプリは `DELETE /api/v1/me`)でアカウントを削除できる。確認は文字入力(「退会」)のみでパスキー再認証は行わない(ログイン中なら追加認証なしでパスキーを追加できるため)。実行すると全端末のセッション・アプリトークンが失効(401)し、Web は `cl_session` と `cl_challenge` Cookie を削除する。操作は取り消せず、端末に残ったパスキーは端末の設定から削除する
 - アカウント復旧の手段は無い。パスキーを 2 つ以上(別端末や同期型)登録しておくよう画面で案内する
 - **Web の認証(`/api/*`)**:
   - WebAuthn のチャレンジは D1(`auth_challenges`)に 5 分間保存し、`cl_challenge` Cookie(HttpOnly・SameSite=Strict)で結び付けて 1 回で消費する
   - RP ID / オリジンはリクエスト先から決める(同一オリジン配信のため)
-  - セッション: ランダムトークンを `cl_session` Cookie(HttpOnly・SameSite=Lax・https では Secure)に入れ、D1 には SHA-256 ハッシュだけを保存。有効期間 30 日、残り 15 日を切ったら利用時に延長
+  - セッション: ランダムトークンを `cl_session` Cookie(HttpOnly・SameSite=Lax・https では Secure)に入れ、D1 には SHA-256 ハッシュだけを保存。有効期間 30 日、残り 15 日を切ったら利用時に延長。Web の新規登録・ログインによるセッション作成時に、期限切れ(`expiresAt <= now`)の `sessions` 行を全ユーザー分削除する
 - **アプリ向け認証(`/api/v1/*`)**:
   - チャレンジは Cookie を使わずレスポンスの `challengeId` で受け渡し、D1(`auth_challenges`)に 5 分間保存して 1 回で消費する(`challengeId` 欠落は `400 invalid_request`、送られた ID の不存在・期限切れ・再利用・種別不一致は `400 challenge_expired`)
   - **アプリトークン**: `cat_` + 32 バイト乱数(base64url)を `Authorization: Bearer` で送信し、D1(`app_tokens`)には SHA-256 ハッシュのみ保存。有効期間は **90 日固定(延長なし)**。`lastUsedAt` は 1 時間以上経過した利用時のみ更新し、期限切れは `401` でパスキー再ログインを求める。`DELETE /api/v1/auth/session` は有効なトークンのみ失効して `204`、期限切れ・無効トークンは `401`
@@ -74,7 +75,7 @@
   - Web: `/api/auth/*` と `/api/health` 以外は `requireUser` ミドルウェアで Cookie セッション必須(未認証は 401)。Bearer トークンは読まない。Hono の `csrf()` を適用
   - アプリ: `/api/v1/auth/config`・`/register/*`・`/login/*` 以外は `requireAppToken` ミドルウェアで Bearer トークン必須(未認証は `WWW-Authenticate: Bearer` 付きの 401)。Cookie は読まず、`csrf()` の対象外
 - `/api/*`(Web と v1 の両方)に `secureHeaders()` と `Cache-Control: no-store` を適用。`/.well-known/*` は対象外で、配信成功時は `Cache-Control: public, max-age=300`
-- レート制限(Workers Rate Limiting): 認証系 POST は IP 単位 10 回/60 秒(Web は `auth:<IP>`、v1 は `auth:v1:<IP>` の別枠)、書き込み・OGP 取得はユーザー単位 30 回/60 秒(Web と v1 で合算)。超過は 429
+- レート制限(Workers Rate Limiting): 認証系 POST は IP 単位 10 回/60 秒(Web は `auth:<IP>`、v1 は `auth:v1:<IP>` の別枠)、書き込み系・OGP 取得(`POST /movies/preview`、`POST / PATCH / DELETE /checkins*`、`POST / DELETE /checkins/:id/reactions*`、`PATCH / DELETE /me`、`POST /me/passkeys/options`・`/verify`、`PATCH / DELETE /me/passkeys/:id`)はユーザー単位 30 回/60 秒(`write:<userId>`、Web と v1 で合算)。GET とログアウト(`DELETE /auth/session`)は対象外。超過は 429
 - エラーは `{ error, code }` の JSON で返す
 
 ## 4. API
@@ -86,7 +87,7 @@
 | `POST /api/auth/register/options` → `/verify` | 新規登録(パスキー作成) |
 | `POST /api/auth/login/options` → `/verify` | ログイン |
 | `DELETE /api/auth/session` | ログアウト |
-| `GET / PATCH /api/me` | 自分の情報・表示名変更 |
+| `GET / PATCH / DELETE /api/me` | 自分の情報・表示名変更・退会 |
 | `GET /api/me/passkeys` | パスキー一覧 |
 | `POST /api/me/passkeys/options` → `/verify` | パスキー追加 |
 | `PATCH / DELETE /api/me/passkeys/:id` | 名前変更・削除 |
@@ -99,7 +100,7 @@
 
 ### 4.1 モバイルアプリ向け API v1(`/api/v1/*`)と `/.well-known/*`
 
-- 上記 Web API のうち `/api/health` を除く全 22 エンドポイントと同等の機能を `/api/v1/*` として Bearer 認証で提供する(業務ロジックは `src/server/services/` で Web と共有、新機能は追加しない)
+- 上記 Web API のうち `/api/health` を除く全 23 エンドポイントと同等の機能を `/api/v1/*` として Bearer 認証で提供する(業務ロジックは `src/server/services/` で Web と共有。当初は現行 Web と同機能のみで新機能は追加しない方針だったが、2026-12-26 の例外として退会 `DELETE /me` の新設と書き込み系へのレート制限 `429` 追加の 2 点を Web・v1 共通で導入)
 - v1 内は後方互換を保った追加のみ許可し、契約は `docs/api/openapi.json`(OpenAPI 3.0.3、HTTP 非配信)として生成・コミットしてテストで一致を検証する
 - ネイティブパスキー連携用に `GET /.well-known/apple-app-site-association` と `GET /.well-known/assetlinks.json` を提供する(`wrangler.jsonc` の `assets.run_worker_first` に `"/.well-known/*"` を設定し、環境変数設定時のみ 200 JSON・未設定時は 404)
 - 各エンドポイントの詳細・スキーマ・エラーコードは [docs/mobile-api-design.md](mobile-api-design.md) および [docs/api/openapi.json](api/openapi.json) を参照
@@ -118,7 +119,7 @@
 | `reactions` | `(checkin_id, user_id, emoji)` UNIQUE |
 
 - 日時はミリ秒 epoch、ID は `crypto.randomUUID()`
-- ユーザー削除でパスキー・セッション・アプリトークン・チェックイン・リアクションをカスケード削除。`checkins → movies` は restrict
+- 退会(ユーザー削除)時は `auth_challenges`(`user_id` 一致)と `users` を削除し、FK のカスケード削除により本人のパスキー・セッション・アプリトークン・チェックイン(およびそこに付いた全員のリアクション)・他人の投稿への本人のリアクションが消える。他人のアカウント・投稿と `movies` は残る(`checkins → movies` は restrict)
 
 ## 6. 画面
 
@@ -130,7 +131,7 @@
 | `/checkins/:id` | チェックイン詳細(作品のあらすじも表示) |
 | `/checkins/:id/edit` | 編集(本人のみ) |
 | `/users/:id` | ユーザーのプロフィールとチェックイン一覧 |
-| `/settings` | 表示名・パスキー管理 |
+| `/settings` | 表示名・パスキー管理・退会(確認ダイアログで削除対象・取消不可・端末パスキーの削除案内を示し、「退会」と入力して実行。成功時は `/login` へ移動) |
 
 - ログインが必要な画面は `_authed` レイアウトでまとめ、未ログインなら `/login?redirect=...` へ送る(戻り先は同一オリジンのパスのみ)
 - 既定はダークテーマ。アカウントメニューからライト / 端末に合わせるを選べる(`localStorage` に保存)

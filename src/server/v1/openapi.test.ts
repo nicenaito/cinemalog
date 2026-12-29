@@ -61,7 +61,7 @@ it("映画 URL と絵文字の制約はパターンを使わずに記述する",
   }
 });
 
-it("22 の操作と認証境界を記述する", () => {
+it("23 の操作と認証境界を記述する", () => {
   const { paths, openapi, info, servers } = generatedSpec;
   expect(openapi).toBe("3.0.3");
   expect(info).toEqual({ title: "CinemaLog Mobile API", version: "1.0.0" });
@@ -73,8 +73,8 @@ it("22 の操作と認証境界を記述する", () => {
   const operations = Object.entries(paths).flatMap(([path, methods]) =>
     Object.entries(methods).map(([method, operation]) => ({ key: `${method.toUpperCase()} ${path}`, operation })),
   );
-  expect(operations).toHaveLength(22);
-  expect(new Set(operations.map(({ operation }) => operation.operationId)).size).toBe(22);
+  expect(operations).toHaveLength(23);
+  expect(new Set(operations.map(({ operation }) => operation.operationId)).size).toBe(23);
   for (const { key, operation } of operations) {
     if (publicOperations.has(key)) {
       expect(operation, key).not.toHaveProperty("security");
@@ -102,4 +102,28 @@ it("ログインオプションの任意ボディと verify の必須チャレ�
   expect(paths["/me/passkeys/verify"].post.responses["201"].content["application/json"].schema).toEqual({
     $ref: "#/components/schemas/Passkey",
   });
+});
+
+it("退会と対象の書き込み操作のレート制限を記述する", () => {
+  const { paths } = generatedSpec;
+  const deleteMe = paths["/me"].delete;
+  expect(deleteMe.operationId).toBe("deleteMe");
+  expect(deleteMe.security).toEqual([{ bearerAuth: [] }]);
+  expect(deleteMe).not.toHaveProperty("requestBody");
+  expect(Object.keys(deleteMe.responses)).toEqual(["204", "401", "429"]);
+  expect(deleteMe.responses["204"]).not.toHaveProperty("content");
+  expect(deleteMe.responses["401"]).toHaveProperty("headers.WWW-Authenticate");
+
+  for (const operation of [
+    deleteMe,
+    paths["/me"].patch,
+    paths["/me/passkeys/options"].post,
+    paths["/me/passkeys/verify"].post,
+    paths["/me/passkeys/{id}"].patch,
+    paths["/me/passkeys/{id}"].delete,
+    paths["/checkins/{id}"].delete,
+    paths["/checkins/{id}/reactions/{emoji}"].delete,
+  ]) {
+    expect(operation.responses["429"], operation.operationId).toMatchObject({ description: "rate_limited" });
+  }
 });

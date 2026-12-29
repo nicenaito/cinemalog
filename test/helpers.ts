@@ -113,3 +113,15 @@ export function eigaHtml(meta: { title?: string; image?: string; description?: s
   ].filter(Boolean);
   return `<!doctype html><html><head>${tags.join("")}</head><body></body></html>`;
 }
+
+/** 既存のユーザーに別端末のセッションを追加する。 */
+export async function createTestSession(db: Database, userId: string, expiresAt = new Date(Date.now() + SESSION_TTL_MS)) {
+  const token = randomToken();
+  const [row] = await db.insert(sessions).values({
+    id: crypto.randomUUID(),
+    tokenHash: await hashToken(token),
+    userId,
+    expiresAt,
+  }).returning();
+  return { row: row!, cookie: `${SESSION_COOKIE}=${token}` };
+}
