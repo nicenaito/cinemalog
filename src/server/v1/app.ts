@@ -54,7 +54,7 @@ v1App.all("*", (c) => c.json({ error: "見つかりませんでした", code: "n
 export function getV1OpenApiDocument() {
   return v1App.getOpenAPIDocument({
     openapi: "3.0.3",
-    info: { title: "CinemaLog Mobile API", version: "1.0.0" },
+    info: { title: "Cinehako Mobile API", version: "1.0.0" },
     servers: [{ url: "/api/v1" }],
   });
 }

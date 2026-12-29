@@ -1,10 +1,12 @@
-# CinemaLog 仕様書
+# シネハコ（Cinehako）仕様書
 
 ## 1. 概要
 
 観た映画と映画館を記録(チェックイン)し、ログインしたメンバー全員で 1 つのタイムラインを共有する Web サービス。
 作品情報は映画.com の作品ページ URL から OGP で取得する。ログインはパスキー(WebAuthn)のみ。
 ネイティブモバイルアプリ(iOS / Android)向けのバージョン付き JSON API(`/api/v1/*`)およびパスキー連携ファイル(`/.well-known/*`)も同一 Worker で提供する(詳細は [docs/mobile-api-design.md](mobile-api-design.md))。
+
+サービス名は 2026-12-29 に CinemaLog から「シネハコ(Cinehako)」へ変更した。D1 のデータベース名とリポジトリ名は `cinemalog` のまま。
 
 旧版(Discord ギルド連携・コメント・Discord 通知・Better Auth)から作り直した。旧版の要件は
 [movie_swarm_app/prompt.md](movie_swarm_app/prompt.md) に残している。

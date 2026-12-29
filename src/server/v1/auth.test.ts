@@ -11,7 +11,7 @@ import { hashToken } from "../lib/session";
 
 const db = createDb(env.DB);
 const v1 = "/api/v1";
-const rpId = "cinemalog.example";
+const rpId = "cinehako.example";
 const webOrigin = `https://${rpId}`;
 const preview = "https://preview.example";
 const androidOrigin = "android:apk-key-hash:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
