@@ -18,8 +18,8 @@
     {
       "binding": "DB",
       "database_name": "cinemalog",
-      // `wrangler d1 create cinemalog` で作成した ID に置き換える
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      // 本番 D1 の ID(秘密情報ではない)
+      "database_id": "40f5e923-dbdf-424b-8095-51c170e13a76",
       "migrations_dir": "migrations"
     }
   ],
