@@ -33,18 +33,16 @@ function EditCheckinPage() {
 
   return (
     <section>
-      <h1 className="mb-6 text-2xl font-bold">チェックインを編集</h1>
-      <div className="bg-card/80 rounded-xl border p-4 sm:p-6">
-        <CheckinForm
-          mode="edit"
-          movie={checkin.movie}
-          initial={checkin}
-          submitLabel="保存する"
-          pending={update.isPending}
-          onSubmit={({ theaterName, watchedOn, rating, review }) => update.mutate({ theaterName, watchedOn, rating, review })}
-          onCancel={() => void navigate({ to: "/checkins/$checkinId", params: { checkinId } })}
-        />
-      </div>
+      <h1 className="mx-2 mb-4 text-2xl leading-[1.35] font-extrabold">チェックインを編集</h1>
+      <CheckinForm
+        mode="edit"
+        movie={checkin.movie}
+        initial={checkin}
+        submitLabel="保存する"
+        pending={update.isPending}
+        onSubmit={({ theaterName, watchedOn, rating, review }) => update.mutate({ theaterName, watchedOn, rating, review })}
+        onCancel={() => void navigate({ to: "/checkins/$checkinId", params: { checkinId } })}
+      />
     </section>
   );
 }

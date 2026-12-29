@@ -4,54 +4,74 @@
 @custom-variant dark (&:is(.dark *));
 
 /*
- * シネハコ（Cinehako）— 「暗転した客席とスクリーンの灯り」をテーマにした配色。
- * 既定はダーク。アクセントは場内の非常灯や看板を思わせる琥珀色、★評価にも同じ色を使う。
+ * シネハコの「ひとつのハコ」。区画を罫線で仕切り、ふたと札に色を置く。
+ * ダークとライトで面を切り替え、ふたのスクリーンは共通の色で照らす。
  */
 :root {
-  --radius: 0.75rem;
-  --background: oklch(0.985 0.004 85);
-  --foreground: oklch(0.2 0.01 60);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.2 0.01 60);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.2 0.01 60);
-  --primary: oklch(0.58 0.2 30);
-  --primary-foreground: oklch(0.985 0.004 85);
-  --secondary: oklch(0.95 0.008 80);
-  --secondary-foreground: oklch(0.25 0.01 60);
-  --muted: oklch(0.95 0.008 80);
-  --muted-foreground: oklch(0.5 0.015 60);
-  --accent: oklch(0.94 0.03 80);
-  --accent-foreground: oklch(0.25 0.01 60);
-  --destructive: oklch(0.58 0.22 27);
-  --border: oklch(0.9 0.01 80);
-  --input: oklch(0.88 0.01 80);
-  --ring: oklch(0.58 0.2 30);
-  --star: oklch(0.75 0.16 75);
-  --screen-glow: oklch(0.9 0.06 80 / 0.6);
+  --radius: 0.5rem;
+  --background: #D8E3E7;
+  --foreground: #10303A;
+  --card: #F8FBFC;
+  --card-foreground: #10303A;
+  --popover: #F8FBFC;
+  --popover-foreground: #10303A;
+  --primary: #0D5162;
+  --primary-foreground: #FFFFFF;
+  --secondary: #E5EDF0;
+  --secondary-foreground: #10303A;
+  --muted: #E5EDF0;
+  --muted-foreground: #45606A;
+  --accent: #DCE7EB;
+  --accent-foreground: #10303A;
+  --destructive: #B3261E;
+  --border: #B8C9CF;
+  --input: #637E88;
+  --ring: #0D5162;
+  --star: #8F5A00;
+  --label: #E5EDF0;
+  --lid: #0D4656;
+  --lid-foreground: #E9F0F2;
+  --lid-muted: #A9C3CB;
+  --lamp: #F2BC57;
+  --lamp-foreground: #1D1604;
+  --destructive-solid: #B3261E;
+  --tabbar: var(--card);
+  --tabbar-muted: var(--muted-foreground);
+  --tabbar-active: var(--primary);
+  --tabbar-indicator: var(--primary);
 }
 
 .dark {
-  --background: oklch(0.155 0.008 50);
-  --foreground: oklch(0.94 0.012 85);
-  --card: oklch(0.2 0.01 50);
-  --card-foreground: oklch(0.94 0.012 85);
-  --popover: oklch(0.22 0.01 50);
-  --popover-foreground: oklch(0.94 0.012 85);
-  --primary: oklch(0.66 0.19 32);
-  --primary-foreground: oklch(0.15 0.008 50);
-  --secondary: oklch(0.26 0.012 50);
-  --secondary-foreground: oklch(0.94 0.012 85);
-  --muted: oklch(0.26 0.012 50);
-  --muted-foreground: oklch(0.7 0.015 70);
-  --accent: oklch(0.3 0.02 60);
-  --accent-foreground: oklch(0.94 0.012 85);
-  --destructive: oklch(0.65 0.2 25);
-  --border: oklch(1 0 0 / 0.1);
-  --input: oklch(1 0 0 / 0.14);
-  --ring: oklch(0.66 0.19 32);
-  --star: oklch(0.82 0.15 80);
-  --screen-glow: oklch(0.82 0.08 80 / 0.12);
+  --background: #0E1B20;
+  --foreground: #E9F0F2;
+  --card: #15272E;
+  --card-foreground: #E9F0F2;
+  --popover: #1D343C;
+  --popover-foreground: #E9F0F2;
+  --primary: #F2BC57;
+  --primary-foreground: #1D1604;
+  --secondary: #1D343C;
+  --secondary-foreground: #E9F0F2;
+  --muted: #1D343C;
+  --muted-foreground: #A2B7BE;
+  --accent: #2A4A55;
+  --accent-foreground: #E9F0F2;
+  --destructive: #FF9A8A;
+  --border: #2E4A54;
+  --input: #7596A1;
+  --ring: #F2BC57;
+  --star: #F2BC57;
+  --label: #1D343C;
+  --lid: #0D3F4C;
+  --lid-foreground: #E9F0F2;
+  --lid-muted: #A9C3CB;
+  --lamp: #F2BC57;
+  --lamp-foreground: #1D1604;
+  --destructive-solid: #B3261E;
+  --tabbar: var(--lid);
+  --tabbar-muted: var(--lid-muted);
+  --tabbar-active: var(--lid-foreground);
+  --tabbar-indicator: var(--lamp);
 }
 
 @theme inline {
@@ -60,7 +80,7 @@
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-xl: var(--radius);
   --color-background: var(--background);
   --color-foreground: var(--foreground);
   --color-card: var(--card);
@@ -80,20 +100,28 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-star: var(--star);
+  --color-label: var(--label);
+  --color-lid: var(--lid);
+  --color-lid-foreground: var(--lid-foreground);
+  --color-lid-muted: var(--lid-muted);
+  --color-lamp: var(--lamp);
+  --color-lamp-foreground: var(--lamp-foreground);
+  --color-destructive-solid: var(--destructive-solid);
+  --color-tabbar: var(--tabbar);
+  --color-tabbar-muted: var(--tabbar-muted);
+  --color-tabbar-active: var(--tabbar-active);
+  --color-tabbar-indicator: var(--tabbar-indicator);
 }
 
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   html {
     -webkit-tap-highlight-color: transparent;
   }
   body {
     @apply bg-background text-foreground min-h-dvh antialiased;
-    /* スクリーンからこぼれる光のように、画面上部だけ少し明るくする */
-    background-image: radial-gradient(ellipse 90% 40% at 50% -10%, var(--screen-glow), transparent 70%);
-    background-attachment: fixed;
   }
   button:not(:disabled),
   [role="button"]:not(:disabled) {
@@ -107,5 +135,41 @@
   *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
+  }
+}
+
+html:has([data-app-header]) {
+  scroll-padding-top: calc(var(--app-header-height, 3.25rem + env(safe-area-inset-top)) + 4px);
+}
+
+@media (width < 40rem) {
+  html:has([data-bottom-tab-bar]) {
+    scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
+  }
+}
+
+@layer components {
+  .record-box {
+    @apply overflow-hidden rounded-lg border bg-card text-card-foreground;
+  }
+
+  .box-label {
+    @apply border-b bg-label px-3.5 py-2 text-sm font-bold sm:px-5;
+  }
+
+  .box-body {
+    @apply p-3.5 sm:p-5;
+  }
+
+  .box-section:not(:last-child) {
+    @apply border-b;
+  }
+
+  .box-section + .box-section {
+    @apply border-t-[6px] border-t-background;
+  }
+
+  .box-section + .box-section > .box-label {
+    @apply border-t;
   }
 }

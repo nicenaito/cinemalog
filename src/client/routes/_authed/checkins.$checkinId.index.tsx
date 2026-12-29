@@ -8,7 +8,11 @@ import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/_authed/checkins/$checkinId/")({
   loader: ({ context, params }) => context.queryClient.ensureQueryData(checkinQuery(params.checkinId)),
-  pendingComponent: CheckinSkeleton,
+  pendingComponent: () => (
+    <div className="record-box" aria-busy="true" role="status" aria-label="読み込み中">
+      <CheckinSkeleton />
+    </div>
+  ),
   component: CheckinDetailPage,
 });
 
@@ -20,12 +24,14 @@ function CheckinDetailPage() {
 
   return (
     <section className="space-y-4">
-      <Button asChild variant="ghost" size="sm" className="-ml-2">
+      <Button asChild variant="ghost" size="lg">
         <Link to="/">
-          <ArrowLeft /> タイムライン
+          <ArrowLeft aria-hidden /> タイムラインに戻る
         </Link>
       </Button>
-      <CheckinCard checkin={checkin} isOwner={checkin.user.id === me?.id} variant="detail" />
+      <div className="record-box">
+        <CheckinCard checkin={checkin} isOwner={checkin.user.id === me?.id} variant="detail" />
+      </div>
     </section>
   );
 }
