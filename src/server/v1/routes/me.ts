@@ -4,6 +4,7 @@ import type { Env } from "../../env";
 import { resolveAppRelyingParty } from "../../lib/app-origins";
 import { ApiError } from "../../lib/http";
 import { defaultPasskeyName, finishRegistration, startRegistration } from "../../lib/webauthn";
+import { revokeAllSessions } from "../../services/auth";
 import { addPasskey, deleteAccount, deletePasskey, listPasskeys, renamePasskey, toMe, updateDisplayName } from "../../services/me";
 import {
   addPasskeyInput,
@@ -20,6 +21,7 @@ import {
   rateLimited,
   registrationOptionsSchema,
   renamePasskeyInput,
+  revokeLimit,
   unauthenticated,
   updateMeInput,
   writeLimit,
@@ -56,6 +58,18 @@ export function registerMeRoutes(app: OpenAPIHono<Env>) {
     responses: { 204: noContent, 401: unauthenticated, 429: rateLimited },
   }), async (c) => {
     await deleteAccount(createDb(c.env.DB), c.get("user").id);
+    return c.body(null, 204);
+  });
+
+  app.openapi(createRoute({
+    method: "delete",
+    path: "/me/sessions",
+    operationId: "revokeAllSessions",
+    security: bearerSecurity,
+    middleware: revokeLimit,
+    responses: { 204: noContent, 401: unauthenticated, 429: rateLimited },
+  }), async (c) => {
+    await revokeAllSessions(createDb(c.env.DB), c.get("user").id);
     return c.body(null, 204);
   });
 

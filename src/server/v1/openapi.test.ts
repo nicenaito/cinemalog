@@ -61,7 +61,7 @@ it("映画 URL と絵文字の制約はパターンを使わずに記述する",
   }
 });
 
-it("23 の操作と認証境界を記述する", () => {
+it("24 の操作と認証境界を記述する", () => {
   const { paths, openapi, info, servers } = generatedSpec;
   expect(openapi).toBe("3.0.3");
   expect(info).toEqual({ title: "Cinehako Mobile API", version: "1.0.0" });
@@ -73,8 +73,8 @@ it("23 の操作と認証境界を記述する", () => {
   const operations = Object.entries(paths).flatMap(([path, methods]) =>
     Object.entries(methods).map(([method, operation]) => ({ key: `${method.toUpperCase()} ${path}`, operation })),
   );
-  expect(operations).toHaveLength(23);
-  expect(new Set(operations.map(({ operation }) => operation.operationId)).size).toBe(23);
+  expect(operations).toHaveLength(24);
+  expect(new Set(operations.map(({ operation }) => operation.operationId)).size).toBe(24);
   for (const { key, operation } of operations) {
     if (publicOperations.has(key)) {
       expect(operation, key).not.toHaveProperty("security");
@@ -104,7 +104,7 @@ it("ログインオプションの任意ボディと verify の必須チャレ�
   });
 });
 
-it("退会と対象の書き込み操作のレート制限を記述する", () => {
+it("退会・全端末ログアウトと対象の書き込み操作のレート制限を記述する", () => {
   const { paths } = generatedSpec;
   const deleteMe = paths["/me"].delete;
   expect(deleteMe.operationId).toBe("deleteMe");
@@ -114,8 +114,15 @@ it("退会と対象の書き込み操作のレート制限を記述する", () =
   expect(deleteMe.responses["204"]).not.toHaveProperty("content");
   expect(deleteMe.responses["401"]).toHaveProperty("headers.WWW-Authenticate");
 
+  const revokeAllSessions = paths["/me/sessions"].delete;
+  expect(revokeAllSessions.operationId).toBe("revokeAllSessions");
+  expect(revokeAllSessions).not.toHaveProperty("requestBody");
+  expect(Object.keys(revokeAllSessions.responses)).toEqual(["204", "401", "429"]);
+  expect(revokeAllSessions.responses["204"]).not.toHaveProperty("content");
+
   for (const operation of [
     deleteMe,
+    revokeAllSessions,
     paths["/me"].patch,
     paths["/me/passkeys/options"].post,
     paths["/me/passkeys/verify"].post,

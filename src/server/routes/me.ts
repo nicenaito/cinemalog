@@ -8,6 +8,7 @@ import { enforceRateLimit } from "../lib/rate-limit";
 import { destroySession } from "../lib/session";
 import { defaultPasskeyName, finishRegistration, registrationResponseSchema, startRegistration } from "../lib/webauthn";
 
+import { revokeAllSessions } from "../services/auth";
 import { addPasskey, deleteAccount, deletePasskey, listPasskeys, renamePasskey, toMe, updateDisplayName } from "../services/me";
 import { clearChallengeCookie, relyingParty, setChallengeCookie, takeChallengeCookie } from "./auth";
 
@@ -32,6 +33,18 @@ meRoutes.delete("/me", async (c) => {
   await enforceRateLimit(c.env.WRITE_RATE_LIMITER, `write:${userId}`);
   const db = createDb(c.env.DB);
   await deleteAccount(db, userId);
+  // 認証時に延長されたセッション Cookie があれば取り除く。
+  c.header("Set-Cookie", undefined);
+  await destroySession(c, db);
+  clearChallengeCookie(c);
+  return c.body(null, 204);
+});
+
+meRoutes.delete("/me/sessions", async (c) => {
+  const userId = c.get("user").id;
+  await enforceRateLimit(c.env.WRITE_RATE_LIMITER, `revoke:${userId}`);
+  const db = createDb(c.env.DB);
+  await revokeAllSessions(db, userId);
   // 認証時に延長されたセッション Cookie があれば取り除く。
   c.header("Set-Cookie", undefined);
   await destroySession(c, db);
