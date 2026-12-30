@@ -22,8 +22,16 @@
 | API | Hono(`src/server`)。アプリ向け `/api/v1/*` は `@hono/zod-openapi` で構成し `docs/api/openapi.json` を生成。入力検証は Zod 4(`src/shared/schemas.ts` を共有) |
 | DB | Cloudflare D1 + Drizzle ORM。マイグレーションは `migrations/`(drizzle-kit で生成、wrangler で適用) |
 | 認証 | パスキー(`@simplewebauthn/server` / `browser`)+ Web は D1 の自前セッション(Cookie)、アプリは D1 のアプリトークン(Bearer) |
-| テスト | Vitest + `@cloudflare/vitest-plugin`(workerd + ローカル D1) |
+| テスト | Vitest 5 + `@cloudflare/vitest-plugin`(workerd + ローカル D1) |
 | E2E | Playwright + Chromium(本番ビルドのローカルプレビュー、仮想パスキー、一時ローカル D1) |
+
+### 2.1 依存の更新方針
+
+- Dependabot が月 1 回、公開から 7 日以上たった更新を `develop` 向けに提案する(npm はマイナーとパッチを 1 つにまとめ、メジャーは個別。GitHub Actions はメジャーも含めて 1 つにまとめる)。脆弱性の修正だけは `main` 向けに随時届き、マージすると本番に反映される
+- 次のメジャー更新は定期更新では提案させず、時期を決めて判断する
+  - Hono 5: 2027 年 2 月末に判断する(4 系のセキュリティ修正は 2027 年 4 月末まで)
+  - `@cloudflare/vite-plugin` 2 と新しい `cf` CLI: 今の版か Wrangler の終了が告知されたとき。D1 マイグレーションの適用手順が変わる
+  - Drizzle ORM と drizzle-kit の 1.0: 安定版の公開後、マイグレーションの適用方法を確認してから
 
 ## 3. 機能
 
