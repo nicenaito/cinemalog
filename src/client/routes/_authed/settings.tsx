@@ -37,6 +37,9 @@ export const Route = createFileRoute("/_authed/settings")({
   component: SettingsPage,
 });
 
+// ログイン画面では下側に登録ボタンがあるため、移動先で見せる通知は上端に出す
+const onLoginPage = { position: "top-center" } as const;
+
 function SettingsPage() {
   return (
     <section className="space-y-4">
@@ -163,13 +166,13 @@ function RevokeSessionsSection() {
     onSuccess: async () => {
       queryClient.clear();
       await navigate({ to: "/login", replace: true });
-      toast.success("すべての端末からログアウトしました");
+      toast.success("すべての端末からログアウトしました", onLoginPage);
     },
     onError: async (error) => {
       if (!isUnauthenticated(error)) return;
       queryClient.clear();
       await navigate({ to: "/login", replace: true });
-      toast.error("ログインが切れていました。ログインし直して、もう一度実行してください");
+      toast.error("ログインが切れていました。ログインし直して、もう一度実行してください", onLoginPage);
     },
     onSettled: () => {
       submitting.current = false;
@@ -248,7 +251,7 @@ function DeleteAccountSection() {
     onSuccess: async () => {
       queryClient.clear();
       await navigate({ to: "/login", replace: true });
-      toast.success("退会しました");
+      toast.success("退会しました", onLoginPage);
     },
     onSettled: () => {
       submitting.current = false;

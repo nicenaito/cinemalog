@@ -164,7 +164,12 @@ test.describe("スマホ幅・ダーク", () => {
       await openSettings(page);
       await page.getByRole("textbox", { name: "表示名" }).fill(updatedName);
       await page.getByRole("button", { name: "保存", exact: true }).click();
-      await expect(page.getByText("表示名を変更しました")).toBeVisible();
+      const toast = page.getByText("表示名を変更しました");
+      await expect(toast).toBeVisible();
+      // Wait until the notification has stopped moving; it must not cover the header controls.
+      await toast.click({ trial: true });
+      await page.getByRole("button", { name: "アカウントメニュー" }).click({ trial: true, timeout: 1_000 });
+      await expect(toast).toBeVisible();
       const me = await page.request.get("/api/me");
       expect(me.ok()).toBe(true);
       expect((await me.json()).displayName).toBe(updatedName);
@@ -249,17 +254,21 @@ test.describe("PC 幅・ライト", () => {
       expect(secondMe.status()).toBe(200);
       expect((await secondMe.json()).id).toBe((await firstMe.json()).id);
 
-      await openSettings(page);
-      await page.getByRole("button", { name: "すべての端末からログアウト", exact: true }).click();
-      await page.getByRole("alertdialog").getByRole("button", { name: "ログアウトする" }).click();
-      await expect(page).toHaveURL(`${baseURL}/login`);
-      await expect(page.getByText("すべての端末からログアウトしました")).toBeVisible();
-      expect((await page.request.get("/api/me")).status()).toBe(401);
+      // Revoke on the phone-sized page, whose authenticator also has the latest signature counter.
+      await openSettings(otherPage);
+      await otherPage.getByRole("button", { name: "すべての端末からログアウト", exact: true }).click();
+      await otherPage.getByRole("alertdialog").getByRole("button", { name: "ログアウトする" }).click();
+      await expect(otherPage).toHaveURL(`${baseURL}/login`);
+      const toast = otherPage.getByText("すべての端末からログアウトしました");
+      await toast.click({ trial: true });
+      await otherPage.getByRole("button", { name: "新規登録", exact: true }).click({ trial: true, timeout: 1_000 });
+      await expect(toast).toBeVisible();
       expect((await otherPage.request.get("/api/me")).status()).toBe(401);
+      expect((await page.request.get("/api/me")).status()).toBe(401);
 
-      // This authenticator has the latest signature counter from the previous login.
-      await otherPage.goto("/login");
+      // The notification must not follow the user back under the header after a quick login.
       await login(otherPage);
+      await otherPage.getByRole("button", { name: "アカウントメニュー" }).click({ trial: true, timeout: 1_000 });
       expect((await otherPage.request.get("/api/me")).status()).toBe(200);
       expect((await page.request.get("/api/me")).status()).toBe(401);
     } finally {
