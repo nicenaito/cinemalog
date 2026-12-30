@@ -39,7 +39,7 @@
   },
   "devDependencies": {
     "@cloudflare/vite-plugin": "^1.70.2",
-    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@cloudflare/vitest-plugin": "^1.13.2",
     "@cloudflare/workers-types": "^5.20260811.1",
     "@tailwindcss/vite": "^4.3.5",
     "@tanstack/router-plugin": "^1.168.29",
@@ -57,11 +57,6 @@
     "wrangler": "^4.169.0"
   },
   "overrides": {
-    "@cloudflare/vitest-pool-workers": {
-      "wrangler": "$wrangler",
-      "miniflare": "5.20261102.0-beta",
-      "zod": "$zod"
-    },
     "@esbuild-kit/core-utils": {
       "esbuild": "^0.25.12"
     }

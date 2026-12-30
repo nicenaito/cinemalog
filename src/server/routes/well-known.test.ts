@@ -20,7 +20,8 @@ function expectPublicJson(response: Response) {
   expect(response.headers.get("content-type")).toMatch(/^application\/json(?:;|$)/);
   expect(response.headers.get("cache-control")).toBe("public, max-age=300");
   expect(response.headers.get("location")).toBeNull();
-  expect(response.headers.get("x-frame-options")).toBeNull();
+  expect(response.headers.get("x-frame-options")).toBe("DENY");
+  expect(response.headers.get("strict-transport-security")).toBe("max-age=31536000; includeSubDomains");
 }
 
 async function expectNotFound(response: Response) {

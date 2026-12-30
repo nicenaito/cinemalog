@@ -65,10 +65,21 @@ describe("v1 認証リクエスト", () => {
     expect((await post(v1 + "/auth/register/options", { displayName: "A", registrationCode: "popcorn" }, bindings)).status).toBe(200);
   });
 
+  it.each([undefined, "false", "TRUE", ""])("招待コードがなく開放指定が %s なら登録を受け付けない", async (REGISTRATION_OPEN) => {
+    const closed = { ...env, REGISTRATION_OPEN };
+    const config = await app.request(v1 + "/auth/config", {}, closed);
+    expect(await config.json()).toEqual({ registrationCodeRequired: true });
+    const response = await post(v1 + "/auth/register/options", { displayName: "A" }, closed);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ code: "invalid_registration_code", error: "現在、新規登録を受け付けていません" });
+    expect(await db.select().from(authChallenges)).toHaveLength(0);
+  });
+
   it("登録・ログインオプションが DB のチャレンジ ID を返す", async () => {
     const registration = await registerOptions();
     const login = await loginOptions();
     expect(registration.options.rp.id).toBe("localhost");
+    expect(registration.options.authenticatorSelection?.userVerification).toBe("required");
     expect(login.options.rpId).toBe("localhost");
     expect(await db.select().from(authChallenges)).toEqual(expect.arrayContaining([
       expect.objectContaining({ id: registration.challengeId, challenge: registration.options.challenge, kind: "registration" }),
@@ -263,14 +274,16 @@ describe("Web API の RP ID とオリジン", () => {
   it("Web のパスキー追加はリクエストのホスト名を使い、Android のオリジンを拒否する", async () => {
     const { cookie: sessionCookie } = await createSignedInUser(db);
     const authenticator = await createWebAuthnAuthenticator();
-    const addPasskey = async (origin: string) => {
+    const addPasskey = async (origin: string, userVerified = true) => {
       const path = "/me/passkeys";
       const { options, headers } = await webOptions<PublicKeyCredentialCreationOptionsJSON>(path, {}, sessionCookie);
       expect(options.rp.id).toBe(hostname);
-      return post(web + path + "/verify", { response: await authenticator.register(options, origin) }, fixedRp, headers);
+      expect(options.authenticatorSelection?.userVerification).toBe("required");
+      return post(web + path + "/verify", { response: await authenticator.register(options, origin, userVerified) }, fixedRp, headers);
     };
 
     await expectError(await addPasskey(androidOrigin), 400, "registration_failed");
+    await expectError(await addPasskey(preview, false), 400, "registration_failed");
     expect((await addPasskey(preview)).status).toBe(201);
   });
 });

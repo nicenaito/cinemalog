@@ -11,6 +11,7 @@ import {
   defaultPasskeyName,
   finishAuthentication,
   finishRegistration,
+  registrationCodeRequired,
   startAuthentication,
   startRegistration,
 } from "../../lib/webauthn";
@@ -51,7 +52,7 @@ export function registerPublicAuthRoutes(app: OpenAPIHono<Env>) {
     path: "/auth/config",
     operationId: "getAuthConfig",
     responses: { 200: jsonResponse("招待コード要否", z.object({ registrationCodeRequired: z.boolean() })) },
-  }), (c) => c.json({ registrationCodeRequired: Boolean(c.env.REGISTRATION_CODE) }, 200));
+  }), (c) => c.json({ registrationCodeRequired: registrationCodeRequired(c.env) }, 200));
 
   app.openapi(createRoute({
     method: "post",
@@ -67,7 +68,7 @@ export function registerPublicAuthRoutes(app: OpenAPIHono<Env>) {
     },
   }), async (c) => {
     const { displayName, registrationCode } = c.req.valid("json");
-    assertRegistrationCode(c.env.REGISTRATION_CODE, registrationCode);
+    assertRegistrationCode(c.env, registrationCode);
     const result = await startRegistration(createDb(c.env.DB), resolveAppRelyingParty(c), {
       userId: crypto.randomUUID(),
       userName: displayName,
