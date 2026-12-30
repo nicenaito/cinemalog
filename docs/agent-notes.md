@@ -256,3 +256,43 @@ Codex / Antigravity は、委任された作業の完了時にここへ追記す
 - `npm run typecheck` と `npm run test:e2e` 3 件が成功。390px と 1280px の表示を目視で確認した。
 - Codex のレビュー指摘(中)を受け、退会と全端末ログアウトの後にログイン画面で見せる通知は、登録ボタンに重ならないよう上端に出し、ログイン画面を離れるときに閉じる。低 2 件は見送った。通知の描画順をタブバーより下げると、ダイアログ表示中のエラー通知が隠れるため。
 - 残る制約: 通知の出入りの一瞬はタブバーに重なる。ページの最下部にあるボタンには、通知が消えるまでの数秒間重なることがある。
+
+## 2026-12-30 PR2 の依存整理と PR3 の Vitest 5 移行（担当 Codex）
+
+`chore/update-deps` で PR2 のロック解決と OpenAPI 比較を済ませてから PR3 を適用した。参照のなかった `cn` を削除し、`noUnusedLocals` と `noUnusedParameters` を有効にした。検出された投稿編集画面の未使用 import を削除し、仕様書を Vitest 5 に更新した。
+
+| 直接依存 | 更新前 | 更新後 |
+| --- | --- | --- |
+| `cn` | 0.5.2 | 削除 |
+| `hono` | 4.13.27 | 4.13.28 |
+| `lucide-react` | 1.94.0 | 1.96.0 |
+| `@cloudflare/vite-plugin` | 1.72.3 | 1.72.4 |
+| `@vitejs/plugin-react` | 6.3.1 | 6.4.0 |
+| `vite` | 8.4.4 | 8.4.5 |
+| `wrangler` | 4.176.0 | 4.177.0 |
+| `vitest` | 4.1.12 | 5.1.2 |
+
+推移依存の主な変更は `@hono/zod-validator` 0.9.2、`@cloudflare/workers-utils` 0.67.1、`miniflare` 5.20261217.0、Vite プラグイン内の `wrangler` 4.176.1、`browserslist` 4.30.0、`baseline-browser-mapping` 2.11.46、`electron-to-chromium` 1.5.514、`get-intrinsic` 1.3.1、`seroval` 1.9.5、`magic-string` 1.5.3、`@vitest/mocker` と `@vitest/spy` 5.1.2、`obug` 3.0.0、`tinybench` 6.2.6、`why-is-node-running` 3.2.1。推移解決に含まれる `async-function` 1.0.0、`async-generator-function` 1.0.0、`generator-function` 2.0.1 が加わった。直接依存の追加は 0 件で、ロックファイルは 600 から 496 エントリーに減った。Drizzle ORM は 0.45.4。
+
+- 7 日条件を推移依存にも適用する方針を確認した。設計指定の `radix-ui` 1.10.1 は 12/27 公開の `@radix-ui/react-accessible-icon` 1.2.7 などを要求するため 1.9.1 に据え置いた。Vite 8.4.6 は 12/23 夜公開の `rolldown` 1.6.0 以降を要求するため 8.4.5 とした。 `@hono/zod-openapi` 1.7.3 は 12/27 公開の `@hono/zod-validator` 0.9.3 以降を要求するため 1.6.3 に据え置いた。設計に明記され、推移依存も条件を満たす `@cloudflare/vite-plugin` 1.72.4 を 7 日未満の直接依存の例外として採用した。
+- ほかに公開から 7 日未満の候補を見送り、`lucide-react` は 1.97.0 を見送って 1.96.0、`@tanstack/react-query` は 5.108.10・5.108.11・5.109.0 を見送って 5.108.9、`@tanstack/react-router` は 1.172.x を見送って 1.171.0、`@tanstack/router-plugin` は 1.170.2・1.170.3 を見送って 1.170.1、`@cloudflare/workers-types` は 5.20261223.1・5.20261225.1・5.20261227.1 を見送って 5.20261217.1 とした。
+- npm 公式レジストリのメタデータとロックを比較し、新規の `preinstall`、`install`、`postinstall` が 0 件であることを確認した。追加の推移依存 3 件に公開用の `prepublish` 定義がある。レジストリから取得する依存はすべて `registry.npmjs.org` の HTTPS と integrity 付きで、取得 URL のない 6 件は従来の WASM 同梱依存。Linux x64 向けの workerd、Rolldown、Tailwind CSS のバイナリーがロックに残っている。
+- macOS・Node.js 26.15.0 の一時コピーで `npm ci`、`npm run typecheck`、`npm test`（Vitest 5.1.2、14 ファイル・210 件）、`npm run build`、`npm run test:e2e`（CI 設定、3 件、15.75 秒）、`npm audit`（脆弱性 0 件）が成功した。OpenAPI の生成結果は PR2 後と PR3 後の両方で基準コミットとバイト単位で一致した。スマホ幅で退会ダイアログ、投稿の操作メニュー、リアクションのポップオーバーを Chromium で操作し、表示を目視確認した。プレビューは停止済み。
+
+基準は `4721fa1`。更新前後とも開発変数ファイルのない一時コピーでビルドし、各配信ファイルを同じ Node.js の `gzipSync` で個別に圧縮して合計した。
+
+| 成果物 | 更新前 | 更新後 | 差分 |
+| --- | ---: | ---: | ---: |
+| クライアント JS | 217,020 B | 217,045 B | +25 B |
+| クライアント CSS | 10,219 B | 10,219 B | 0 B |
+| Worker JS | 340,100 B | 340,161 B | +61 B |
+
+クライアント JS は設計の約 225 KB 以下。Worker は `@hono/zod-openapi` の更新を保留した構成で約 340 KB となり、設計の約 260 KB 以下には届いていない。Linux の GitHub Actions、実機、本番動作は未確認。コミット、push、デプロイは行っていない。
+
+### Dependabot の定期更新(担当 Opus)
+
+- `.github/dependabot.yml` を追加し、更新方針と見送ったメジャー更新の再検討時期を仕様書 2.1 に記載した。
+- 更新後の作業ツリーで `npm run typecheck`、`npm test` 210 件、`npm run test:e2e` 3 件が成功した。
+- 未確認: Dependabot の実際の動作。既定ブランチ(`main`)に設定が入ってから有効になる。
+- Antigravity の事前レビューは、依存の更新には問題なし、Dependabot の設定は「要修正」。指摘どおり、グループの `patterns`、`drizzle-kit` のメジャー更新の除外、実行時刻を加え、仕様書の説明を補った。
+- 設計の受け入れ条件のうち Worker の gzip 約 260 KB 以下は未達(約 340 KB)。`@hono/zod-openapi` 1.7 系が公開直後のため意図して見送ったもので、本番反映の承認時にユーザーへ明示する。公開から 7 日以上たった後の定期更新で取り込む。
