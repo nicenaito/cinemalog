@@ -14,6 +14,7 @@ import {
   defaultPasskeyName,
   finishAuthentication,
   finishRegistration,
+  registrationCodeRequired,
   registrationResponseSchema,
   startAuthentication,
   startRegistration,
@@ -65,12 +66,12 @@ authRoutes.use("/auth/*", async (c, next) => {
 });
 
 /** 登録画面の表示用。招待コードの値そのものは返さない。 */
-authRoutes.get("/auth/config", (c) => c.json({ registrationCodeRequired: Boolean(c.env.REGISTRATION_CODE) }));
+authRoutes.get("/auth/config", (c) => c.json({ registrationCodeRequired: registrationCodeRequired(c.env) }));
 
 /** 新規登録: 表示名(と招待コード)を受け取り、パスキー作成用のオプションを返す。 */
 authRoutes.post("/auth/register/options", async (c) => {
   const input = await parseJson(c, registerOptionsInput);
-  assertRegistrationCode(c.env.REGISTRATION_CODE, input.registrationCode);
+  assertRegistrationCode(c.env, input.registrationCode);
   const db = createDb(c.env.DB);
   const { options, challengeId } = await startRegistration(db, relyingParty(c), {
     userId: crypto.randomUUID(),

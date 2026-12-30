@@ -4,10 +4,12 @@ import { beforeAll } from "vitest";
 declare global {
   namespace Cloudflare {
     interface Env {
+      ASSETS: Fetcher;
       DB: D1Database;
       AUTH_RATE_LIMITER?: RateLimit;
       WRITE_RATE_LIMITER?: RateLimit;
       REGISTRATION_CODE?: string;
+      REGISTRATION_OPEN?: string;
       MOVIE_CACHE_TTL_SECONDS?: string;
       WEBAUTHN_RP_ID?: string;
       IOS_APP_IDS?: string;

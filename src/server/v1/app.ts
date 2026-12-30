@@ -1,7 +1,7 @@
 import { OpenAPIHono } from "@hono/zod-openapi";
 import { HTTPException } from "hono/http-exception";
 import type { Env } from "../env";
-import { ApiError } from "../lib/http";
+import { ApiError, describeError } from "../lib/http";
 import { requireAppToken } from "./middleware/require-app-token";
 import { registerPublicAuthRoutes, registerSessionRoute } from "./routes/auth";
 import { registerCheckinRoutes } from "./routes/checkins";
@@ -27,7 +27,7 @@ v1App.onError((error, c) => {
     }
     return c.json({ error: error.message || "リクエストが正しくありません", code: "http_error" }, error.status);
   }
-  console.error(JSON.stringify({ event: "unhandled_error", method: c.req.method, path: c.req.path, error: String(error) }));
+  console.error(JSON.stringify({ event: "unhandled_error", method: c.req.method, path: c.req.path, error: describeError(error) }));
   return c.json({ error: "サーバーでエラーが発生しました", code: "internal_error" }, 500);
 });
 

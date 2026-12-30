@@ -11,6 +11,7 @@ import { and, eq, lt } from "drizzle-orm";
 import { z } from "zod";
 import type { Database } from "../db";
 import { authChallenges, passkeys } from "../db/schema";
+import type { Bindings } from "../env";
 import { ApiError } from "./http";
 
 const RP_NAME = "シネハコ";
@@ -95,7 +96,7 @@ export async function startRegistration(
     userID: new TextEncoder().encode(target.userId),
     attestationType: "none",
     excludeCredentials: existing.map((row) => ({ id: row.id, transports: parseTransports(row.transports) })),
-    authenticatorSelection: { residentKey: "required", userVerification: "preferred" },
+    authenticatorSelection: { residentKey: "required", userVerification: "required" },
   });
   const challengeId = await storeChallenge(db, {
     challenge: options.challenge,
@@ -123,7 +124,7 @@ export async function finishRegistration(
     expectedChallenge: challenge.challenge,
     expectedOrigin: origins,
     expectedRPID: rpID,
-    requireUserVerification: false,
+    requireUserVerification: true,
   }).catch(() => ({ verified: false as const }));
   if (!verification.verified || !challenge.userId) {
     throw new ApiError(400, "パスキーを登録できませんでした", "registration_failed");
@@ -179,6 +180,9 @@ export async function finishAuthentication(
     .update(passkeys)
     .set({ counter: verification.authenticationInfo.newCounter, lastUsedAt: new Date() })
     .where(eq(passkeys.id, passkey.id));
+  if (!verification.authenticationInfo.userVerified) {
+    console.info(JSON.stringify({ event: "passkey_login_without_uv", userId: passkey.userId }));
+  }
   return { userId: passkey.userId };
 }
 
@@ -198,8 +202,20 @@ export function defaultPasskeyName(userAgent: string | undefined): string {
             : "パスキー";
 }
 
-export function assertRegistrationCode(expected: string | undefined, actual: string | undefined) {
-  if (!expected) return;
+type RegistrationBindings = Pick<Bindings, "REGISTRATION_CODE" | "REGISTRATION_OPEN">;
+
+export function registrationCodeRequired(env: RegistrationBindings): boolean {
+  return Boolean(env.REGISTRATION_CODE) || env.REGISTRATION_OPEN !== "true";
+}
+
+export function assertRegistrationCode(env: RegistrationBindings, actual: string | undefined) {
+  const expected = env.REGISTRATION_CODE;
+  if (!expected) {
+    if (registrationCodeRequired(env)) {
+      throw new ApiError(403, "現在、新規登録を受け付けていません", "invalid_registration_code");
+    }
+    return;
+  }
   const a = new TextEncoder().encode(expected);
   const b = new TextEncoder().encode(actual ?? "");
   // 長さが違っても比較時間をそろえる

@@ -22,15 +22,16 @@
 | API | Hono(`src/server`)。アプリ向け `/api/v1/*` は `@hono/zod-openapi` で構成し `docs/api/openapi.json` を生成。入力検証は Zod 4(`src/shared/schemas.ts` を共有) |
 | DB | Cloudflare D1 + Drizzle ORM。マイグレーションは `migrations/`(drizzle-kit で生成、wrangler で適用) |
 | 認証 | パスキー(`@simplewebauthn/server` / `browser`)+ Web は D1 の自前セッション(Cookie)、アプリは D1 のアプリトークン(Bearer) |
-| テスト | Vitest + `@cloudflare/vitest-pool-workers`(workerd + ローカル D1) |
+| テスト | Vitest + `@cloudflare/vitest-plugin`(workerd + ローカル D1) |
 
 ## 3. 機能
 
 ### 3.1 アカウント・認証
 
 - **新規登録**: 表示名(1〜40 字)を入力 → パスキーを作成 → ユーザー・パスキーを作成(Web はセッション Cookie、アプリは Bearer トークンを発行)
-  - `REGISTRATION_CODE` が設定されていれば招待コードの一致を求める(未設定なら誰でも登録可。アプリからの新規登録も Web と同じ条件)
-- **ログイン**: discoverable credential を使い、ユーザー名の入力なしでパスキーを選んでログイン
+  - Web・アプリ共通で、`REGISTRATION_CODE` が設定されていれば招待コードの一致を求める。未設定の場合は `REGISTRATION_OPEN=true` のときだけ登録を受け付ける
+  - 新規登録とパスキー追加では、画面ロックや PIN などによる認証器の本人確認を必須とする(`userVerification: "required"`)
+- **ログイン**: discoverable credential を使い、ユーザー名の入力なしでパスキーを選んでログイン。認証器の本人確認は `preferred` とし、本人確認なしで認証が成立した場合はユーザー ID をログに記録する
 - **パスキー管理**(設定画面): 一覧・追加・名前変更・削除。最後の 1 つは削除できない
 - **退会**(設定画面): `DELETE /api/me`(アプリは `DELETE /api/v1/me`)でアカウントを削除できる。確認は文字入力(「退会」)のみでパスキー再認証は行わない(ログイン中なら追加認証なしでパスキーを追加できるため)。実行すると全端末のセッション・アプリトークンが失効(401)し、Web は `cl_session` と `cl_challenge` Cookie を削除する。操作は取り消せず、端末に残ったパスキーは端末の設定から削除する
 - アカウント復旧の手段は無い。パスキーを 2 つ以上(別端末や同期型)登録しておくよう画面で案内する
@@ -62,8 +63,8 @@
 
 - `POST /api/movies/preview` とチェックイン作成時に取得し、`movies`(URL UNIQUE)にキャッシュ。TTL は `MOVIE_CACHE_TTL_SECONDS`(既定 7 日)。再取得に失敗したら古いキャッシュで続行
 - リダイレクトは自動で追わず、遷移先が映画.com であることを確かめて最大 3 回まで追う(SSRF 対策)
-- `HTMLRewriter` のストリーミングでパース。`og:title` の「 : 作品情報・キャスト・あらすじ - 映画.com」等の接尾辞は除去
-- `og:image` は https の URL だけ採用し、映画.com の「画像なし」プレースホルダーはポスター無しとして扱う
+- 取得時間はリダイレクトを含めて最大 8 秒。応答の先頭 1 MiB を `HTMLRewriter` でパースし、`og:title` の「 : 作品情報・キャスト・あらすじ - 映画.com」等の接尾辞を除去する
+- `og:image` は `eiga.com`・そのサブドメイン・`eiga.k-img.com` の HTTPS URL を採用する。許可外の URL や映画.com の「画像なし」プレースホルダーはポスター無しとして扱う
 
 ### 3.4 リアクション
 
@@ -76,7 +77,11 @@
 - 認証境界は Web(`/api/*`)とアプリ(`/api/v1/*`)で完全に分離する
   - Web: `/api/auth/*` と `/api/health` 以外は `requireUser` ミドルウェアで Cookie セッション必須(未認証は 401)。Bearer トークンは読まない。Hono の `csrf()` を適用
   - アプリ: `/api/v1/auth/config`・`/register/*`・`/login/*` 以外は `requireAppToken` ミドルウェアで Bearer トークン必須(未認証は `WWW-Authenticate: Bearer` 付きの 401)。Cookie は読まず、`csrf()` の対象外
-- `/api/*`(Web と v1 の両方)に `secureHeaders()` と `Cache-Control: no-store` を適用。`/.well-known/*` は対象外で、配信成功時は `Cache-Control: public, max-age=300`
+- 公開 URL の HTTP リクエストは、画面および `/.well-known/*` の GET・HEAD を HTTPS に `301` で転送する。HTTP の API リクエストとその他のメソッドは `403 https_required` を返す。ローカル開発ホストでは HTTP を許可し、`/assets/*`・`/theme-init.js`・`/favicon.svg` は静的配信を優先する
+- 画面と静的ファイルには `public/_headers` で CSP、HSTS、フレーム埋め込み制限などを設定する。画面の初期テーマは `public/theme-init.js` で描画前に適用する。Workers の Version URL は無効とする
+- `/api/*`(Web と v1 の両方)と `/.well-known/*` のルートに `secureHeaders()` を適用する。API は `Cache-Control: no-store`、アプリ連携ファイルの配信成功時は `Cache-Control: public, max-age=300` を返す
+- API のリクエストボディは最大 64 KiB。超過時は `413 payload_too_large`
+- D1 クエリエラーのログにはエラー種別と原因を記録する
 - レート制限(Workers Rate Limiting): 認証系 POST は IP 単位 10 回/60 秒(Web は `auth:<IP>`、v1 は `auth:v1:<IP>` の別枠)、書き込み系・OGP 取得(`POST /movies/preview`、`POST / PATCH / DELETE /checkins*`、`POST / DELETE /checkins/:id/reactions*`、`PATCH / DELETE /me`、`POST /me/passkeys/options`・`/verify`、`PATCH / DELETE /me/passkeys/:id`)はユーザー単位 30 回/60 秒(`write:<userId>`、Web と v1 で合算)。GET とログアウト(`DELETE /auth/session`)は対象外。超過は 429
 - エラーは `{ error, code }` の JSON で返す
 
@@ -104,7 +109,7 @@
 
 - 上記 Web API のうち `/api/health` を除く全 23 エンドポイントと同等の機能を `/api/v1/*` として Bearer 認証で提供する(業務ロジックは `src/server/services/` で Web と共有。当初は現行 Web と同機能のみで新機能は追加しない方針だったが、2026-12-26 の例外として退会 `DELETE /me` の新設と書き込み系へのレート制限 `429` 追加の 2 点を Web・v1 共通で導入)
 - v1 内は後方互換を保った追加のみ許可し、契約は `docs/api/openapi.json`(OpenAPI 3.0.3、HTTP 非配信)として生成・コミットしてテストで一致を検証する
-- ネイティブパスキー連携用に `GET /.well-known/apple-app-site-association` と `GET /.well-known/assetlinks.json` を提供する(`wrangler.jsonc` の `assets.run_worker_first` に `"/.well-known/*"` を設定し、環境変数設定時のみ 200 JSON・未設定時は 404)
+- ネイティブパスキー連携用に `GET /.well-known/apple-app-site-association` と `GET /.well-known/assetlinks.json` を提供する。Worker が処理し、環境変数設定時は 200 JSON、未設定時は 404 を返す
 - 各エンドポイントの詳細・スキーマ・エラーコードは [docs/mobile-api-design.md](mobile-api-design.md) および [docs/api/openapi.json](api/openapi.json) を参照
 
 ## 5. データモデル(`src/server/db/schema.ts`)
@@ -144,9 +149,11 @@
 | 名前 | 種別 | 内容 |
 | --- | --- | --- |
 | `DB` | D1 | メイン DB |
+| `ASSETS` | Static Assets | 画面と静的ファイルの配信 |
 | `AUTH_RATE_LIMITER` / `WRITE_RATE_LIMITER` | Rate Limiting | 前述 |
 | `MOVIE_CACHE_TTL_SECONDS` | var | OGP キャッシュ TTL(秒) |
 | `REGISTRATION_CODE` | secret(任意) | 新規登録の招待コード(Web・アプリ共通) |
+| `REGISTRATION_OPEN` | 環境変数(任意) | 招待コード未設定時に、文字列 `true` で Web・アプリの新規登録を開放 |
 | `WEBAUTHN_RP_ID` | var(任意) | アプリ向け WebAuthn の固定 RP ID(未設定時はリクエスト先ホスト名) |
 | `IOS_APP_IDS` | var(任意) | iOS AASA で配信する `<TeamID>.<BundleID>`(カンマ区切り複数可) |
 | `ANDROID_PACKAGE_NAME` | var(任意) | Android `assetlinks.json` のパッケージ名 |

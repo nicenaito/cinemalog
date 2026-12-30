@@ -12,18 +12,19 @@
 
 ```sh
 npm install
-cp .dev.vars.example .dev.vars   # 必要なら招待コードを設定
+cp .dev.vars.example .dev.vars   # ローカル開発では新規登録を明示的に開放
 npm run db:migrate:local         # ローカル D1 にマイグレーションを適用
 npm run dev                      # http://localhost:5173
 ```
 
 パスキーは `localhost` では http でも使えます。
+新規登録とパスキーの追加には、画面ロックや PIN などで本人確認できる認証器が必要です。
 
 | コマンド | 内容 |
 | --- | --- |
 | `npm run dev` | 開発サーバー(Vite + Workers ランタイム) |
 | `npm run build` | クライアントと Worker をビルド |
-| `npm test` | サーバーのテスト(workerd + ローカル D1) |
+| `npm test` | サーバーのテスト(`@cloudflare/vitest-plugin` + workerd + ローカル D1) |
 | `npm run typecheck` | 型チェック |
 | `npm run db:generate` | `src/server/db/schema.ts` からマイグレーションを生成 |
 | `npm run db:migrate:local` / `db:migrate:remote` | マイグレーション適用 |
@@ -36,9 +37,13 @@ UI 部品の追加は `npx shadcn@latest add <component>`(生成先は `src/clie
 
 ```sh
 npx wrangler d1 create cinemalog          # DB 名は旧サービス名のまま。作成済みなら不要。出力された database_id を wrangler.jsonc に書く
-npx wrangler secret put REGISTRATION_CODE # 招待制にする場合のみ
+npx wrangler secret put REGISTRATION_CODE # 招待制で新規登録を受け付ける場合
 npm run deploy
 ```
+
+`REGISTRATION_CODE` を設定すると、登録時に一致する招待コードが必要です。コードが未設定の場合は、環境変数 `REGISTRATION_OPEN=true` を明示したときだけ登録を受け付けます。
+
+公開 URL には HTTPS を使用します。HTTP の画面とアプリ連携ファイルの GET・HEAD は HTTPS に転送され、HTTP の API リクエストは `403 https_required` を返します。API のリクエストボディは最大 64 KiB です。静的ファイルのセキュリティヘッダーは `public/_headers` で管理し、Workers の Version URL は無効にしています。
 
 `main` への push では GitHub Actions が型チェック・テスト・ビルドの後にデプロイします
 (リポジトリの Secrets に `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` が必要)。

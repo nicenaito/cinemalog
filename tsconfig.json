@@ -14,7 +14,7 @@
       "@/*": ["./src/client/*"],
       "@shared/*": ["./src/shared/*"]
     },
-    "types": ["@cloudflare/workers-types", "vite/client", "@cloudflare/vitest-pool-workers/types"]
+    "types": ["@cloudflare/workers-types", "vite/client", "@cloudflare/vitest-plugin/types"]
   },
   "include": ["src", "test", "vite.config.ts", "vitest.config.ts", "drizzle.config.ts", "scripts/generate-openapi.ts"]
 }

@@ -1,7 +1,15 @@
+import { DrizzleQueryError } from "drizzle-orm/errors";
 import type { Context } from "hono";
 import { HTTPException } from "hono/http-exception";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import type { z } from "zod";
+
+export function describeError(error: unknown): string {
+  if (!(error instanceof DrizzleQueryError)) return String(error);
+
+  const { cause } = error;
+  return cause instanceof Error ? `DrizzleQueryError: ${cause.message}` : "DrizzleQueryError";
+}
 
 /** `{ error, code }` 形式のエラーレスポンスを投げる。app.onError が JSON に変換する。 */
 export class ApiError extends HTTPException {
