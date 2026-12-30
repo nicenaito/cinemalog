@@ -16,5 +16,5 @@
     },
     "types": ["@cloudflare/workers-types", "vite/client", "@cloudflare/vitest-plugin/types"]
   },
-  "include": ["src", "test", "vite.config.ts", "vitest.config.ts", "drizzle.config.ts", "scripts/generate-openapi.ts"]
+  "include": ["src", "test", "e2e", "vite.config.ts", "vitest.config.ts", "playwright.config.ts", "drizzle.config.ts", "scripts/generate-openapi.ts"]
 }
