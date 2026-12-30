@@ -1,7 +1,7 @@
 import type { PublicKeyCredentialCreationOptionsJSON } from "@simplewebauthn/server";
 import { env } from "cloudflare:test";
-import { beforeEach, expect, it } from "vitest";
-import { clearDatabase, createDb, createTestAppToken, createTestPasskey, createTestUser } from "../../../test/helpers";
+import { beforeEach, expect, it, vi } from "vitest";
+import { clearDatabase, createDb, createSignedInUser, createTestAppToken, createTestPasskey, createTestUser } from "../../../test/helpers";
 import { createWebAuthnAuthenticator } from "../../../test/webauthn-authenticator";
 import app from "../index";
 
@@ -48,6 +48,41 @@ it("自分の情報を取得し、表示名を更新できる", async () => {
   const invalid = await request("", headers, "PATCH", { displayName: " " });
   expect(invalid.status).toBe(400);
   expect(await invalid.json()).toMatchObject({ code: "invalid_request" });
+});
+
+it("Bearer からの全端末ログアウトで Web セッションと本人の全トークンを失効させる", async () => {
+  const { user, cookie } = await createSignedInUser(db);
+  const { headers } = await createTestAppToken(db, user.id);
+  const secondToken = await createTestAppToken(db, user.id);
+  const other = await setupUser();
+
+  const revoked = await request("/sessions", headers, "DELETE");
+  expect(revoked.status).toBe(204);
+  expect(await revoked.text()).toBe("");
+  expect(revoked.headers.getSetCookie()).toEqual([]);
+  expect((await app.request("/api/me", { headers: { Cookie: cookie } }, env)).status).toBe(401);
+  expect((await request("", secondToken.headers)).status).toBe(401);
+  expect((await request("", other.headers)).status).toBe(200);
+
+  const retry = await request("/sessions", headers, "DELETE");
+  expect(retry.status).toBe(401);
+  expect(retry.headers.get("WWW-Authenticate")).toBe("Bearer");
+  expect(await retry.json()).toMatchObject({ code: "unauthenticated" });
+});
+
+it("v1 の全端末ログアウトは Web と同じ専用キーで制限し、429 では失効させない", async () => {
+  const { user, cookie } = await createSignedInUser(db);
+  const { headers } = await createTestAppToken(db, user.id);
+  const limit = vi.fn(async () => ({ success: false }));
+  const response = await app.request(`${path}/sessions`, { method: "DELETE", headers }, {
+    ...env, WRITE_RATE_LIMITER: { limit },
+  });
+
+  expect(response.status).toBe(429);
+  expect(await response.json()).toMatchObject({ code: "rate_limited" });
+  expect(limit).toHaveBeenCalledExactlyOnceWith({ key: `revoke:${user.id}` });
+  expect((await request("", headers)).status).toBe(200);
+  expect((await app.request("/api/me", { headers: { Cookie: cookie } }, env)).status).toBe(200);
 });
 
 it("パスキーを追加し、メタ情報だけを返し、名前変更と削除ができる", async () => {

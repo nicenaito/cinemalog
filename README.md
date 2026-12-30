@@ -25,6 +25,7 @@ npm run dev                      # http://localhost:5173
 | `npm run dev` | 開発サーバー(Vite + Workers ランタイム) |
 | `npm run build` | クライアントと Worker をビルド |
 | `npm test` | サーバーのテスト(`@cloudflare/vitest-plugin` + workerd + ローカル D1) |
+| `npm run test:e2e` | Chromium で本番ビルドをプレビューし、画面操作と CSP を検証 |
 | `npm run typecheck` | 型チェック |
 | `npm run db:generate` | `src/server/db/schema.ts` からマイグレーションを生成 |
 | `npm run db:migrate:local` / `db:migrate:remote` | マイグレーション適用 |
@@ -32,6 +33,15 @@ npm run dev                      # http://localhost:5173
 | `npm run deploy` | 本番マイグレーション → ビルド → デプロイ |
 
 UI 部品の追加は `npx shadcn@latest add <component>`(生成先は `src/client/components/ui`)。
+
+### ブラウザー E2E
+
+```sh
+npx playwright install chromium
+npm run test:e2e
+```
+
+E2E は実行ごとに一時ディレクトリを作成し、ローカル D1 へのマイグレーションと作品キャッシュの投入を行います。開発用の `.dev.vars` と `.wrangler/state` から独立して動作します。映画.com の画像はテスト内で差し替え、認証には仮想パスキーを使います。
 
 ## 初回デプロイ
 
@@ -45,7 +55,7 @@ npm run deploy
 
 公開 URL には HTTPS を使用します。HTTP の画面とアプリ連携ファイルの GET・HEAD は HTTPS に転送され、HTTP の API リクエストは `403 https_required` を返します。API のリクエストボディは最大 64 KiB です。静的ファイルのセキュリティヘッダーは `public/_headers` で管理し、Workers の Version URL は無効にしています。
 
-`main` への push では GitHub Actions が型チェック・テスト・ビルドの後にデプロイします
+`main` への push では GitHub Actions が型チェック・サーバーテスト・ビルド・E2E の成功後にデプロイします
 (リポジトリの Secrets に `CLOUDFLARE_API_TOKEN` と `CLOUDFLARE_ACCOUNT_ID` が必要)。
 
 ## モバイルアプリ向け API v1 とパスキー設定
@@ -92,4 +102,5 @@ scripts/    OpenAPI 生成スクリプト(generate-openapi.ts)
 docs/       仕様書・設計書・生成済み OpenAPI 仕様(api/openapi.json)
 migrations/ D1 マイグレーション
 test/       テストのセットアップとヘルパー
+e2e/        Playwright のブラウザーテストとローカルプレビューの設定
 ```

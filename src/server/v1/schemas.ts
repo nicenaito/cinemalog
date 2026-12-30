@@ -183,6 +183,11 @@ export const writeLimit: MiddlewareHandler<Env> = async (c, next) => {
   await next();
 };
 
+export const revokeLimit: MiddlewareHandler<Env> = async (c, next) => {
+  await enforceRateLimit(c.env.WRITE_RATE_LIMITER, `revoke:${c.get("user").id}`);
+  await next();
+};
+
 export function jsonBody<T extends z.ZodType>(schema: T) {
   return { required: true, content: { "application/json": { schema } } };
 }

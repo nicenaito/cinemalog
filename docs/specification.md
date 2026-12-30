@@ -22,7 +22,16 @@
 | API | Hono(`src/server`)。アプリ向け `/api/v1/*` は `@hono/zod-openapi` で構成し `docs/api/openapi.json` を生成。入力検証は Zod 4(`src/shared/schemas.ts` を共有) |
 | DB | Cloudflare D1 + Drizzle ORM。マイグレーションは `migrations/`(drizzle-kit で生成、wrangler で適用) |
 | 認証 | パスキー(`@simplewebauthn/server` / `browser`)+ Web は D1 の自前セッション(Cookie)、アプリは D1 のアプリトークン(Bearer) |
-| テスト | Vitest + `@cloudflare/vitest-plugin`(workerd + ローカル D1) |
+| テスト | Vitest 5 + `@cloudflare/vitest-plugin`(workerd + ローカル D1) |
+| E2E | Playwright + Chromium(本番ビルドのローカルプレビュー、仮想パスキー、一時ローカル D1) |
+
+### 2.1 依存の更新方針
+
+- Dependabot が月 1 回、公開から 7 日以上たった更新を `develop` 向けに提案する(npm はマイナーとパッチを 1 つにまとめ、メジャーは個別。GitHub Actions はメジャーも含めて 1 つにまとめる)。脆弱性の修正だけは `main` 向けに随時届き、マージすると本番に反映される
+- 次のメジャー更新は定期更新では提案させず、時期を決めて判断する
+  - Hono 5: 2027 年 2 月末に判断する(4 系のセキュリティ修正は 2027 年 4 月末まで)
+  - `@cloudflare/vite-plugin` 2 と新しい `cf` CLI: 今の版か Wrangler の終了が告知されたとき。D1 マイグレーションの適用手順が変わる
+  - Drizzle ORM と drizzle-kit の 1.0: 安定版の公開後、マイグレーションの適用方法を確認してから
 
 ## 3. 機能
 
@@ -32,7 +41,10 @@
   - Web・アプリ共通で、`REGISTRATION_CODE` が設定されていれば招待コードの一致を求める。未設定の場合は `REGISTRATION_OPEN=true` のときだけ登録を受け付ける
   - 新規登録とパスキー追加では、画面ロックや PIN などによる認証器の本人確認を必須とする(`userVerification: "required"`)
 - **ログイン**: discoverable credential を使い、ユーザー名の入力なしでパスキーを選んでログイン。認証器の本人確認は `preferred` とし、本人確認なしで認証が成立した場合はユーザー ID をログに記録する
-- **パスキー管理**(設定画面): 一覧・追加・名前変更・削除。最後の 1 つは削除できない
+- **パスキー管理**(設定画面): 一覧・追加・名前変更・削除。最後の 1 つは削除できない。削除しても、認証済みの端末はログイン状態を保つ
+- **すべての端末からログアウト**(設定画面): `DELETE /api/me/sessions`(アプリは `DELETE /api/v1/me/sessions`)は、呼び出した端末を含め、本人の Web セッションとアプリトークンを一括で失効させる(成功は本文なしの `204`)。本人の未使用のパスキー追加チャレンジも削除する。Web の応答では `cl_session` と `cl_challenge` Cookie を削除する
+  - 失効前に発行されたセッションとトークンは以降 `401` になる。失効後に完了するパスキーログインでは、新しいセッションまたはトークンが発行される。アカウント、パスキー、投稿は保持する
+  - 端末をなくしたときは、手元で使えるパスキーを確保し、紛失端末や見覚えのないパスキーを削除してから、すべての端末からログアウトする。同期パスキーは複数端末で共有されるため、紛失端末のロックや消去も案内する
 - **退会**(設定画面): `DELETE /api/me`(アプリは `DELETE /api/v1/me`)でアカウントを削除できる。確認は文字入力(「退会」)のみでパスキー再認証は行わない(ログイン中なら追加認証なしでパスキーを追加できるため)。実行すると全端末のセッション・アプリトークンが失効(401)し、Web は `cl_session` と `cl_challenge` Cookie を削除する。操作は取り消せず、端末に残ったパスキーは端末の設定から削除する
 - アカウント復旧の手段は無い。パスキーを 2 つ以上(別端末や同期型)登録しておくよう画面で案内する
 - **Web の認証(`/api/*`)**:
@@ -83,6 +95,7 @@
 - API のリクエストボディは最大 64 KiB。超過時は `413 payload_too_large`
 - D1 クエリエラーのログにはエラー種別と原因を記録する
 - レート制限(Workers Rate Limiting): 認証系 POST は IP 単位 10 回/60 秒(Web は `auth:<IP>`、v1 は `auth:v1:<IP>` の別枠)、書き込み系・OGP 取得(`POST /movies/preview`、`POST / PATCH / DELETE /checkins*`、`POST / DELETE /checkins/:id/reactions*`、`PATCH / DELETE /me`、`POST /me/passkeys/options`・`/verify`、`PATCH / DELETE /me/passkeys/:id`)はユーザー単位 30 回/60 秒(`write:<userId>`、Web と v1 で合算)。GET とログアウト(`DELETE /auth/session`)は対象外。超過は 429
+- 全端末ログアウト(`DELETE /me/sessions`)は `WRITE_RATE_LIMITER` の `revoke:<userId>` を使用し、Web と v1 の合算で 30 回/60 秒まで。超過時は `429 rate_limited` を返し、失効処理は行わない
 - エラーは `{ error, code }` の JSON で返す
 
 ## 4. API
@@ -95,6 +108,7 @@
 | `POST /api/auth/login/options` → `/verify` | ログイン |
 | `DELETE /api/auth/session` | ログアウト |
 | `GET / PATCH / DELETE /api/me` | 自分の情報・表示名変更・退会 |
+| `DELETE /api/me/sessions` | すべての端末からログアウト(Web セッションとアプリトークンを失効) |
 | `GET /api/me/passkeys` | パスキー一覧 |
 | `POST /api/me/passkeys/options` → `/verify` | パスキー追加 |
 | `PATCH / DELETE /api/me/passkeys/:id` | 名前変更・削除 |
@@ -107,7 +121,8 @@
 
 ### 4.1 モバイルアプリ向け API v1(`/api/v1/*`)と `/.well-known/*`
 
-- 上記 Web API のうち `/api/health` を除く全 23 エンドポイントと同等の機能を `/api/v1/*` として Bearer 認証で提供する(業務ロジックは `src/server/services/` で Web と共有。当初は現行 Web と同機能のみで新機能は追加しない方針だったが、2026-12-26 の例外として退会 `DELETE /me` の新設と書き込み系へのレート制限 `429` 追加の 2 点を Web・v1 共通で導入)
+- 上記 Web API のうち `/api/health` を除く全 24 エンドポイントと同等の機能を `/api/v1/*` として提供する(業務ロジックは `src/server/services/` で Web と共有)。保護エンドポイントは Bearer 認証を使う
+- 2026-12-26 に退会 `DELETE /me` と書き込み系のレート制限 `429` を Web・v1 共通で追加した。全端末ログアウト `DELETE /me/sessions` も両方で提供する
 - v1 内は後方互換を保った追加のみ許可し、契約は `docs/api/openapi.json`(OpenAPI 3.0.3、HTTP 非配信)として生成・コミットしてテストで一致を検証する
 - ネイティブパスキー連携用に `GET /.well-known/apple-app-site-association` と `GET /.well-known/assetlinks.json` を提供する。Worker が処理し、環境変数設定時は 200 JSON、未設定時は 404 を返す
 - 各エンドポイントの詳細・スキーマ・エラーコードは [docs/mobile-api-design.md](mobile-api-design.md) および [docs/api/openapi.json](api/openapi.json) を参照
@@ -138,7 +153,7 @@
 | `/checkins/:id` | チェックイン詳細。感想の全文と「作品について」を表示し、「映画.comで開く」から作品ページへ移動 |
 | `/checkins/:id/edit` | 編集（本人のみ）。作品のプレビューを表示し、映画館、鑑賞日、評価、感想を編集 |
 | `/users/:id` | 「{名前}のハコ」に本数と利用開始日を表示。既定は棚で、`?view=list` で一覧へ切替。自分のハコが空のときは「最初の一本を入れる」を表示 |
-| `/settings` | プロフィール、パスキー、退会の3区画。退会の確認ダイアログで削除対象・取消不可・端末パスキーの削除案内を示し、「退会」と入力して実行。成功時は `/login` へ移動 |
+| `/settings` | プロフィール、パスキー、ログアウト、退会の4区画。全端末ログアウトの確認では、操作した端末もログアウトすることと、再ログインに使えるパスキーが必要なことを案内する。退会の確認ダイアログで削除対象・取消不可・端末パスキーの削除案内を示し、「退会」と入力して実行。全端末ログアウトと退会の成功時は `/login` へ移動 |
 
 - ログインが必要な画面は `_authed` レイアウトでまとめ、未ログインなら `/login?redirect=...` へ送る(戻り先は同一オリジンのパスのみ)
 - タイムライン、チェックイン、自分のハコへの導線は640px以上でヘッダーに、640px未満で下部バーに表示。投稿と編集では下部バーを非表示

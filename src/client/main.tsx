@@ -25,12 +25,18 @@ declare module "@tanstack/react-router" {
   }
 }
 
+// ヘッダーや画面上部の操作を隠さないよう、通知は画面の下側(スマホではタブバーの上)に出す
+const toastOffset = {
+  top: "calc(env(safe-area-inset-top) + 1rem)",
+  bottom: "calc(var(--bottom-tab-bar-height, 0px) + env(safe-area-inset-bottom) + 1rem)",
+};
+
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <ThemeProvider>
       <QueryClientProvider client={queryClient}>
         <RouterProvider router={router} />
-        <Toaster position="top-center" richColors />
+        <Toaster position="bottom-center" richColors offset={toastOffset} mobileOffset={toastOffset} />
       </QueryClientProvider>
     </ThemeProvider>
   </StrictMode>,

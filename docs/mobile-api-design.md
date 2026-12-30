@@ -22,7 +22,7 @@
 | アプリ形態 | iOS（Swift）と Android（Kotlin）のネイティブアプリを別々に開発する。アプリ本体は別リポジトリで後から作成する |
 | 今回の対応範囲 | **サーバー側 API まで**（`/api/v1/*`、`/.well-known/*`、OpenAPI 仕様生成、関連テスト・ドキュメント） |
 | 公開ドメイン | `workers.dev` のまま運用する（`cinehako.<サブドメイン>.workers.dev`。サブドメイン名は未確定） |
-| 機能範囲 | **現行 Web と同じ機能**。初版では新機能を追加しない方針とした（後続の 2026-12-26 追加決定で、Web・v1 双方への書き込み系 `429` レート制限追加と退会 `DELETE /api/me`・`DELETE /api/v1/me` の新設の 2 点のみ追加。第 13 節参照） |
+| 機能範囲 | **現行 Web と同じ機能**。2026-12-26 に書き込み系の `429` と退会を Web・v1 共通で追加した（第 13 節）。全端末ログアウトも両方で提供する（§6.4） |
 
 ### 1.3 設計判断サマリ
 
@@ -135,6 +135,7 @@ test/
 | 有効期限 | **90 日固定**（`90 * 24 * 60 * 60 * 1000` ms）、スライディング延長なし。期限切れは `401 unauthenticated` を返し、パスキーで再ログインする |
 | `lastUsedAt` 更新 | D1 書き込み削減のため、`lastUsedAt` が `null` または現在時刻から **1 時間以上古い**（`now - lastUsedAt >= 60 * 60 * 1000`）ときだけ更新する |
 | ログアウト | `DELETE /api/v1/auth/session` → 有効なトークンのみ削除して `204 No Content`。期限切れ・無効トークンは `401 unauthenticated`（クライアントは `401` を「すでにログアウト済み」とみなしてローカルのトークンを破棄する。期限切れ行はログイン時の掃除で削除される） |
+| 全端末ログアウト | `DELETE /api/v1/me/sessions` → 呼び出し元を含む本人の全アプリトークンと全 Web セッションを失効させて `204 No Content`。Web の設定画面から実行しても同じ範囲を失効させる（§6.4） |
 | 掃除（クリーンアップ） | アプリトークン発行時（新規登録・ログイン完了時）に、期限切れの `app_tokens` と期限切れの `auth_challenges` を削除する |
 | `401` ヘッダー | `401` レスポンスに `WWW-Authenticate: Bearer` を付与する |
 | クライアント側保存責務 | アプリ側は `accessToken` を **iOS Keychain / Android Keystore** に安全に保存する（平文ファイル・UserDefaults・SharedPreferences への保存は不可） |
@@ -262,6 +263,7 @@ sequenceDiagram
 - **レート制限**: 新規バインディングは作らず既存 2 バインディングを利用する。
   - **認証系 POST**（`/api/v1/auth/register/options`, `/register/verify`, `/login/options`, `/login/verify`）: `AUTH_RATE_LIMITER` をキー `auth:v1:<IP>` で適用（Web の `auth:<IP>` と別枠、上限は同じ 10 回 / 60 秒）。
   - **書き込み・OGP 取得系**（`PATCH /me`, `DELETE /me`, `POST /me/passkeys/options`, `POST /me/passkeys/verify`, `PATCH /me/passkeys/{id}`, `DELETE /me/passkeys/{id}`, `POST /movies/preview`, `POST /checkins`, `PATCH /checkins/{id}`, `DELETE /checkins/{id}`, `POST /checkins/{id}/reactions`, `DELETE /checkins/{id}/reactions/{emoji}`）: `WRITE_RATE_LIMITER` をキー `write:<userId>` で適用（Web と合算で 30 回 / 60 秒）。`GET` 系とログアウト（`DELETE /auth/session`）は対象外。
+  - **全端末ログアウト**（`DELETE /me/sessions`）は `WRITE_RATE_LIMITER` を専用キー `revoke:<userId>` で適用する（Web と合算で 30 回 / 60 秒）。通常の書き込み枠を使い切っていても実行できる。
   - CGNAT 環境で複数ユーザーが IP を共有する可能性があるため、運用開始後に `rate_limited` のログを観測し、必要があれば上限やキー方針を調整する。
 
 ---
@@ -462,7 +464,7 @@ export const appTokens = sqliteTable(
 
 以下の既存テーブルはスキーマ変更なしで Web・v1 の双方から利用する:
 - `users` / `passkeys` / `auth_challenges` / `movies` / `checkins` / `reactions`
-- `sessions`: Web 専用（v1 からは読み書きしない）
+- `sessions`: Web 専用（v1 の認証では参照しない。全端末ログアウトと退会でのみ削除する）
 
 ### 4.3 マイグレーション生成・適用手順
 
@@ -648,6 +650,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 |---|---|---|---|
 | `POST /api/v1/auth/register/options`<br>`POST /api/v1/auth/register/verify`<br>`POST /api/v1/auth/login/options`<br>`POST /api/v1/auth/login/verify` | `AUTH_RATE_LIMITER` | `auth:v1:<cf-connecting-ip ?? "unknown">` | 10 回 / 60 秒（Web の `auth:<IP>` と別枠） |
 | `PATCH /api/v1/me`<br>`DELETE /api/v1/me`<br>`POST /api/v1/me/passkeys/options`<br>`POST /api/v1/me/passkeys/verify`<br>`PATCH /api/v1/me/passkeys/{id}`<br>`DELETE /api/v1/me/passkeys/{id}`<br>`POST /api/v1/movies/preview`<br>`POST /api/v1/checkins`<br>`PATCH /api/v1/checkins/{id}`<br>`DELETE /api/v1/checkins/{id}`<br>`POST /api/v1/checkins/{id}/reactions`<br>`DELETE /api/v1/checkins/{id}/reactions/{emoji}` | `WRITE_RATE_LIMITER` | `write:<userId>` | 30 回 / 60 秒（Web と合算） |
+| `DELETE /api/v1/me/sessions` | `WRITE_RATE_LIMITER` | `revoke:<userId>` | 30 回 / 60 秒（Web と合算） |
 
 ※ `GET` 系およびログアウト（`DELETE /api/v1/auth/session`）は対象外。
 
@@ -719,7 +722,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 { items: Checkin[]; nextCursor: string | null }
 ```
 
-### 6.3 エンドポイント一覧（全 23 本）
+### 6.3 エンドポイント一覧（全 24 本）
 
 | # | メソッド | パス（`/api/v1` 配下） | 認証 | レート制限 | 概要 |
 |---|---|---|---|---|---|
@@ -746,6 +749,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 | 21 | `DELETE` | `/checkins/{id}` | Bearer | `write:<userId>` | チェックイン削除（本人のみ） |
 | 22 | `POST` | `/checkins/{id}/reactions` | Bearer | `write:<userId>` | リアクション追加（冪等） |
 | 23 | `DELETE` | `/checkins/{id}/reactions/{emoji}` | Bearer | `write:<userId>` | リアクション取り消し |
+| 24 | `DELETE` | `/me/sessions` | Bearer | `revoke:<userId>` | 全端末ログアウト |
 
 ### 6.4 各エンドポイント詳細
 
@@ -981,6 +985,16 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 - レスポンス (`200 OK`): `{ "reactions": ReactionSummary[] }`
 - エラー: `400 invalid_request`, `401 unauthenticated`, `404 not_found`, `429 rate_limited`
 
+#### 全端末ログアウト（`src/server/v1/routes/me.ts`）
+
+##### 24. `DELETE /api/v1/me/sessions`
+
+- 認証は Bearer 必須。パラメータとリクエストボディは不要。OpenAPI の `operationId` は `revokeAllSessions`。
+- 本人の全 Web セッション、全アプリトークン、未使用のパスキー追加チャレンジを同じ D1 バッチで削除する。アカウント、パスキー、投稿は保持する。
+- 成功時は本文なしの `204 No Content`。呼び出し元を含め、失効前に発行されたセッションとトークンは以降 `401` になる。失効後に完了したパスキーログインでは、新しい認証情報を発行する。
+- 未認証は `401 unauthenticated`（`WWW-Authenticate: Bearer`）、専用枠 `revoke:<userId>` の超過は `429 rate_limited`。いずれも失効処理は行わない。
+- クライアントは `204` を受け取ったら、端末に保存したトークンを破棄してログイン画面に戻る。`401` の場合も保存済みトークンを破棄し、再ログインしてからの再実行を案内する。
+
 ---
 
 ## 7. OpenAPI 生成と契約固定
@@ -1162,7 +1176,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 3. **AASA の Apple CDN キャッシュ**: 本番変更の反映に遅延が生じる。開発時は `?mode=developer` + 開発署名 + 実機「Associated Domains Development」ON を使用する。
 4. **service 抽出によるリグレッション**: 既存 Web テストを先に流し、段階的に移行して挙動不変を確認する。
 5. **OpenAPI で表現できないスキーマ**: `movieUrlSchema` と `emojiSchema` はランタイム検証を維持しつつ、OpenAPI には `pattern` を出さず説明文で制約を記載する。
-6. **端末紛失時のトークン失効手段**: 今回の範囲では 90 日の期限切れと端末からのログアウトのみ（後続課題: 端末一覧・個別失効 API）。
+6. **端末紛失時のトークン失効手段**: 手元で使えるパスキーを確保し、紛失端末や見覚えのないパスキーを削除したうえで、Web の設定画面または `DELETE /api/v1/me/sessions` から全端末をログアウトする。同期パスキーを使っている場合は、紛失端末のロックや消去も行う。端末一覧と個別失効 API は後続課題。
 7. **レート制限の IP 共有（CGNAT）**: モバイル回線では複数ユーザーが同一 IP を共有しうる。`rate_limited` ログを観測して後日調整する。
 8. **`/.well-known/*` の公開情報**: Team ID / Bundle ID / パッケージ名 / 証明書 SHA-256 フィンガープリントは公開前提の識別子であり秘密情報ではない。
 9. **ミドルウェア順序の誤りによる認証抜け**: `src/server/index.ts` と `v1App` のマウント順・境界を網羅テスト（`/api/v1`、`/api/v1/`、未定義パス、Cookie/Bearer 分離）で防ぐ。

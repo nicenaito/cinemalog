@@ -4,6 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, redirect, useNavigate } from "@tanstack/react-router";
 import { Fingerprint, KeyRound, Loader2, TriangleAlert } from "lucide-react";
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type Ref } from "react";
+import { toast } from "sonner";
 import { api } from "@/api/client";
 import { authConfigQuery, meQuery, queryClient } from "@/api/queries";
 import { Button } from "@/components/ui/button";
@@ -22,6 +23,10 @@ export const Route = createFileRoute("/login")({
   beforeLoad: async ({ context, search }) => {
     const me = await context.queryClient.ensureQueryData(meQuery).catch(() => null);
     if (me) throw redirect({ href: safeRedirect(search.redirect, window.location.origin) ?? "/" });
+  },
+  // 上端に出した通知が、ログイン後のヘッダーに重ならないように閉じる
+  onLeave: () => {
+    toast.dismiss();
   },
   component: LoginPage,
 });

@@ -6,7 +6,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { Cloud, KeyRound, Loader2, Pencil, Plus, Smartphone, Trash2 } from "lucide-react";
 import { useId, useRef, useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { api } from "@/api/client";
+import { api, isUnauthenticated } from "@/api/client";
 import { meQuery, passkeysQuery, queryClient } from "@/api/queries";
 import {
   AlertDialog,
@@ -37,6 +37,9 @@ export const Route = createFileRoute("/_authed/settings")({
   component: SettingsPage,
 });
 
+// ログイン画面では下側に登録ボタンがあるため、移動先で見せる通知は上端に出す
+const onLoginPage = { position: "top-center" } as const;
+
 function SettingsPage() {
   return (
     <section className="space-y-4">
@@ -44,6 +47,7 @@ function SettingsPage() {
       <div className="record-box">
         <ProfileSection />
         <PasskeysSection />
+        <RevokeSessionsSection />
         <DeleteAccountSection />
       </div>
     </section>
@@ -151,6 +155,90 @@ function PasskeysSection() {
   );
 }
 
+function RevokeSessionsSection() {
+  const id = useId();
+  const navigate = useNavigate();
+  const [open, setOpen] = useState(false);
+  const submitting = useRef(false);
+  const dialog = useRef<HTMLDivElement>(null);
+  const revoke = useMutation({
+    mutationFn: api.revokeAllSessions,
+    onSuccess: async () => {
+      queryClient.clear();
+      await navigate({ to: "/login", replace: true });
+      toast.success("すべての端末からログアウトしました", onLoginPage);
+    },
+    onError: async (error) => {
+      if (!isUnauthenticated(error)) return;
+      queryClient.clear();
+      await navigate({ to: "/login", replace: true });
+      toast.error("ログインが切れていました。ログインし直して、もう一度実行してください", onLoginPage);
+    },
+    onSettled: () => {
+      submitting.current = false;
+    },
+  });
+
+  function handleOpenChange(nextOpen: boolean) {
+    if (submitting.current) return;
+    setOpen(nextOpen);
+    if (!nextOpen) revoke.reset();
+  }
+
+  function handleRevoke() {
+    if (submitting.current) return;
+    submitting.current = true;
+    dialog.current?.focus();
+    revoke.mutate();
+  }
+
+  return (
+    <section className="box-section" aria-labelledby={`${id}-heading`}>
+      <h2 id={`${id}-heading`} className="box-label">ログアウト</h2>
+      <div className="box-body space-y-3">
+        <p className="text-[0.9375rem] leading-[1.7] text-muted-foreground">
+          端末をなくしたときや、ログアウトし忘れた端末があるときに使います。この端末やアプリもふくめて、すべてログアウトします。
+        </p>
+        <div className="space-y-2 text-[0.9375rem] leading-[1.7] text-muted-foreground">
+          <p>端末をなくしたときは、次の順で進めてください。パスキーが残っていると、もう一度ログインできることがあります。</p>
+          <ol className="list-decimal space-y-1 ps-6">
+            <li>手元で使えるパスキーがあるか確認します。なければ、上の「パスキーを追加」で登録します。</li>
+            <li>なくした端末のパスキーと、見覚えのないパスキーを削除します。</li>
+            <li>下のボタンで、すべての端末からログアウトします。</li>
+          </ol>
+          <p>パスキーが「同期済み」の場合は、ほかの端末と共有されています。端末を探す機能などで、なくした端末のロックや消去もしてください。</p>
+        </div>
+        <AlertDialog open={open} onOpenChange={handleOpenChange}>
+          <AlertDialogTrigger asChild>
+            <Button variant="outline">すべての端末からログアウト</Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent
+            ref={dialog}
+            onKeyDown={(event) => {
+              if (submitting.current && event.key === "Tab") event.preventDefault();
+            }}
+          >
+            <AlertDialogHeader>
+              <AlertDialogTitle>すべての端末からログアウトしますか？</AlertDialogTitle>
+              <AlertDialogDescription>
+                この端末もログアウトします。投稿などは消えません。続けて使うには、パスキーでもう一度ログインします。手元で使えるパスキーがないときは、キャンセルして先に追加してください。
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            {revoke.error && <p className="text-destructive text-sm" role="alert">{revoke.error.message}</p>}
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={revoke.isPending}>キャンセル</AlertDialogCancel>
+              <Button type="button" variant="default" disabled={revoke.isPending} onClick={handleRevoke}>
+                {revoke.isPending && <Loader2 className="animate-spin" aria-hidden />}
+                ログアウトする
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      </div>
+    </section>
+  );
+}
+
 function DeleteAccountSection() {
   const id = useId();
   const navigate = useNavigate();
@@ -163,7 +251,7 @@ function DeleteAccountSection() {
     onSuccess: async () => {
       queryClient.clear();
       await navigate({ to: "/login", replace: true });
-      toast.success("退会しました");
+      toast.success("退会しました", onLoginPage);
     },
     onSettled: () => {
       submitting.current = false;
@@ -316,7 +404,7 @@ function PasskeyRow({ passkey, canDelete }: { passkey: Passkey; canDelete: boole
           <AlertDialogHeader>
             <AlertDialogTitle>「{passkey.name}」を削除しますか?</AlertDialogTitle>
             <AlertDialogDescription>
-              このパスキーではログインできなくなります。端末側に残ったパスキーは、端末の設定から削除してください。
+              このパスキーではログインできなくなります。すでにログインしている端末は、ログアウトされません。端末側に残ったパスキーは、端末の設定から削除してください。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -120,7 +120,7 @@
 | Header / Navigation | lid のヘッダー、sm 未満の下部バー |
 | Card(shadcn) | 本改修後は未使用。影を外すだけでファイルは残す |
 | Dialog / AlertDialog / Popover / DropdownMenu | `bg-popover`、枠 `--input`、影なし |
-| Alert / Toast | フォーム内は文字(`role="alert"`)、通知は sonner(`richColors` 維持) |
+| Alert / Toast | フォーム内は文字(`role="alert"`)、通知は sonner(`richColors` 維持)。画面の下側に出し、スマホではタブバーの上に置く(ヘッダーと画面上部の操作を隠さない)。ログイン画面に移って見せる通知だけは上端に出す |
 | Avatar | 円。ユーザー ID の色相の単色 `oklch(0.48 0.12 h)`、白文字 |
 | 印(ロゴ) | 64 の座標で `M12 15h40v34H12`(線 6、lid-foreground)と `M12 25h28v14H12z`(lamp) |
 
