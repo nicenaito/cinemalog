@@ -2,7 +2,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { createFileRoute, notFound, useNavigate } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { api } from "@/api/client";
-import { checkinQuery, meQuery, queryClient, updateCachedCheckin } from "@/api/queries";
+import { checkinQuery, meQuery, updateCachedCheckin } from "@/api/queries";
 import { CheckinForm } from "@/components/CheckinForm";
 
 export const Route = createFileRoute("/_authed/checkins/$checkinId/edit")({
