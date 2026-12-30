@@ -64,10 +64,10 @@ export async function createWebAuthnAuthenticator() {
 
   return {
     id,
-    async register(options: PublicKeyCredentialCreationOptionsJSON, origin: string): Promise<RegistrationResponseJSON> {
+    async register(options: PublicKeyCredentialCreationOptionsJSON, origin: string, userVerified = true): Promise<RegistrationResponseJSON> {
       const data = clientData("webauthn.create", options.challenge, origin);
-      // UP, UV, BE, BS, AT。続けて AAGUID と credential ID の長さを格納する。
-      const header = await authenticatorData(options.rp.id!, 0x5d, counter);
+      // UP, BE, BS, AT と任意の UV。続けて AAGUID と credential ID の長さを格納する。
+      const header = await authenticatorData(options.rp.id!, 0x59 | (userVerified ? 0x04 : 0), counter);
       const aaguid = new Uint8Array(16);
       const authData = concat(header, aaguid, Uint8Array.of(0, credentialId.length), credentialId, publicKey);
       const attestation = isoCBOR.encode(new Map<string, string | Uint8Array | Map<string, never>>([
@@ -78,9 +78,9 @@ export async function createWebAuthnAuthenticator() {
         response: { clientDataJSON: encode(data), attestationObject: encode(attestation) },
       };
     },
-    async authenticate(options: PublicKeyCredentialRequestOptionsJSON, origin: string): Promise<AuthenticationResponseJSON> {
+    async authenticate(options: PublicKeyCredentialRequestOptionsJSON, origin: string, userVerified = true): Promise<AuthenticationResponseJSON> {
       const data = clientData("webauthn.get", options.challenge, origin);
-      const authData = await authenticatorData(options.rpId!, 0x1d, ++counter);
+      const authData = await authenticatorData(options.rpId!, 0x19 | (userVerified ? 0x04 : 0), ++counter);
       const hash = await crypto.subtle.digest("SHA-256", data);
       const signed = await crypto.subtle.sign(
         { name: "ECDSA", hash: "SHA-256" },

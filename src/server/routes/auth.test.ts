@@ -1,7 +1,7 @@
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from "@simplewebauthn/server";
 import { env } from "cloudflare:test";
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { clearDatabase, createDb, createSignedInUser, createTestSession } from "../../../test/helpers";
 import { createWebAuthnAuthenticator } from "../../../test/webauthn-authenticator";
 import { authChallenges, sessions } from "../db/schema";
@@ -29,15 +29,26 @@ describe("GET /api/auth/config", () => {
     const on = await app.request("/api/auth/config", {}, { ...env, REGISTRATION_CODE: "popcorn" });
     expect(await on.json()).toEqual({ registrationCodeRequired: true });
   });
+
+  it.each([undefined, "false", "TRUE", ""])("招待コードがなく開放指定が %s なら登録を受け付けない", async (REGISTRATION_OPEN) => {
+    const closed = { ...env, REGISTRATION_OPEN };
+    const config = await app.request("/api/auth/config", {}, closed);
+    expect(await config.json()).toEqual({ registrationCodeRequired: true });
+    const response = await app.request("/api/auth/register/options", json({ displayName: "映画好き" }, freshIp()), closed);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ code: "invalid_registration_code", error: "現在、新規登録を受け付けていません" });
+    expect(await db.select().from(authChallenges)).toHaveLength(0);
+  });
 });
 
 describe("POST /api/auth/register/options", () => {
   it("パスキー作成用のオプションとチャレンジ Cookie を返す", async () => {
     const response = await app.request("/api/auth/register/options", json({ displayName: "映画好き" }, freshIp()), env);
     expect(response.status).toBe(200);
-    const body = await response.json<{ challenge: string; rp: { id: string }; user: { name: string } }>();
+    const body = await response.json<PublicKeyCredentialCreationOptionsJSON>();
     expect(body.rp.id).toBe("localhost");
     expect(body.user.name).toBe("映画好き");
+    expect(body.authenticatorSelection?.userVerification).toBe("required");
     expect(response.headers.get("set-cookie")).toContain("cl_challenge=");
     const stored = await db.select().from(authChallenges);
     expect(stored).toHaveLength(1);
@@ -85,6 +96,46 @@ describe("POST /api/auth/register/verify・login/verify", () => {
     expect(await db.select().from(authChallenges)).toHaveLength(0);
     const second = await app.request("/api/auth/register/verify", json({ response: fakeResponse }, { Cookie: cookie, ...freshIp() }), env);
     expect(await second.json()).toMatchObject({ code: "challenge_expired" });
+  });
+
+  it("本人確認のない登録を拒否し、本人確認のないログインは記録して許可する", async () => {
+    const authenticator = await createWebAuthnAuthenticator();
+    const origin = "http://localhost";
+    const cookie = (response: Response) => response.headers.getSetCookie()[0]!.split(";")[0]!;
+    const register = async (verified: boolean) => {
+      const start = await app.request("/api/auth/register/options", json({ displayName: "映画好き" }, freshIp()), env);
+      expect(start.status).toBe(200);
+      const options = await start.json<PublicKeyCredentialCreationOptionsJSON>();
+      return app.request("/api/auth/register/verify", json({
+        response: await authenticator.register(options, origin, verified),
+      }, { Cookie: cookie(start), ...freshIp() }), env);
+    };
+
+    const rejected = await register(false);
+    expect(rejected.status).toBe(400);
+    expect(await rejected.json()).toMatchObject({ code: "registration_failed" });
+    const registered = await register(true);
+    expect(registered.status).toBe(201);
+    const { id } = await registered.json<{ id: string }>();
+
+    const log = vi.spyOn(console, "info").mockImplementation(() => {});
+    try {
+      for (const verified of [true, false]) {
+        const start = await app.request("/api/auth/login/options", json({}, freshIp()), env);
+        expect(start.status).toBe(200);
+        const options = await start.json<PublicKeyCredentialRequestOptionsJSON>();
+        expect(options.userVerification).toBe("preferred");
+        const loggedIn = await app.request("/api/auth/login/verify", json({
+          response: await authenticator.authenticate(options, origin, verified),
+        }, { Cookie: cookie(start), ...freshIp() }), env);
+        expect(loggedIn.status).toBe(200);
+        expect(await loggedIn.json()).toMatchObject({ id });
+        expect(log).toHaveBeenCalledTimes(verified ? 0 : 1);
+      }
+      expect(log).toHaveBeenCalledWith(JSON.stringify({ event: "passkey_login_without_uv", userId: id }));
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("登録されていないパスキーでのログインは 401", async () => {

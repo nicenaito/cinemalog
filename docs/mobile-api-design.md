@@ -1,6 +1,6 @@
 # シネハコ（Cinehako）モバイルアプリ向けサーバー API v1 設計書
 
-最終更新: 2026-12-26  
+最終更新: 2026-12-30  
 ステータス: 設計書（確定: architect 設計判断の清書・外部仕様原文確認・残論点決定済み）  
 設計判断元: `.agent-input/mobile-api-architect.md`（Sonnet / architect、2026-12-21）
 
@@ -36,7 +36,7 @@
 | スキーマ定義 | 入力の検証規則は `src/shared/schemas.ts` を再利用し、v1 のスキーマとルート定義は `src/server/v1/schemas.ts` で明示定義。`docs/api/openapi.json` の一致検査で契約を固定する |
 | アプリ認証 | パスキー認証後に Bearer トークン（`cat_` + 32 バイト乱数 base64url）を発行。新テーブル `app_tokens` に SHA-256（hex）のみ保存。有効期限 90 日固定（延長なし）、`lastUsedAt` は 1 時間以上古いときだけ更新 |
 | 認証境界分離 | v1 は Cookie を読まず（`Authorization: Bearer` のみ）、Web の `/api/*` は Bearer を読まない（`cl_session` Cookie のみ）。v1 は `csrf()` の対象外、`secureHeaders` と `Cache-Control: no-store` は適用 |
-| ネイティブパスキー設定 | 環境変数 `WEBAUTHN_RP_ID` / `IOS_APP_IDS` / `ANDROID_PACKAGE_NAME` / `ANDROID_CERT_SHA256` を追加。`/.well-known/apple-app-site-association` と `/.well-known/assetlinks.json` を配信。`wrangler.jsonc` の `assets.run_worker_first` に `"/.well-known/*"` を追加 |
+| ネイティブパスキー設定 | 環境変数 `WEBAUTHN_RP_ID` / `IOS_APP_IDS` / `ANDROID_PACKAGE_NAME` / `ANDROID_CERT_SHA256` を使用。Worker から `/.well-known/apple-app-site-association` と `/.well-known/assetlinks.json` を配信 |
 | OpenAPI 運用 | `scripts/generate-openapi.ts` で `docs/api/openapi.json` を生成してコミット。`src/server/v1/openapi.test.ts` で一致検査（CI の `npm test` で自動実行）。`/api/v1/openapi.json` は HTTP 配信しない |
 | バインディング・費用 | 新規クラウドリソース・バインディングは作らない（費用増なし）。既存の `AUTH_RATE_LIMITER` / `WRITE_RATE_LIMITER` を再利用 |
 
@@ -242,45 +242,14 @@ sequenceDiagram
 
 ### 2.5 `src/server/index.ts` におけるミドルウェア適用順と分離設計
 
-現行の `src/server/index.ts` は `/api/*` 全体に `secureHeaders()` → `csrf()` → `Cache-Control: no-store` → `requireUser` を適用している。Hono の `/api/*` は `/api/v1/*` にもマッチするため、**ミドルウェアの登録順を誤ると `csrf()` や `requireUser` が v1 にかかったり、逆に `Cache-Control: no-store` が v1 に付かなくなる**。
+`src/server/index.ts` では次の順でミドルウェアとルートを登録する。
 
-以下の方針で `src/server/index.ts` を構成する:
-
-```ts
-const skipV1 = (mw: MiddlewareHandler<Env>): MiddlewareHandler<Env> => (c, next) =>
-  c.req.path === "/api/v1" || c.req.path.startsWith("/api/v1/") ? next() : mw(c, next);
-
-// 0. /.well-known/* は /api/* の secureHeaders / csrf / no-store / requireUser の対象外
-app.route("/.well-known", wellKnownRoutes);
-
-// 1. secureHeaders と Cache-Control: no-store は Web (/api/*) と v1 (/api/v1/*) の両方に適用
-app.use(
-  "/api/*",
-  secureHeaders({
-    xFrameOptions: "DENY",
-    referrerPolicy: "strict-origin-when-cross-origin",
-    contentSecurityPolicy: { defaultSrc: ["'none'"], frameAncestors: ["'none'"] },
-  }),
-);
-app.use("/api/*", async (c, next) => {
-  await next();
-  c.header("Cache-Control", "no-store");
-});
-
-// 2. v1 アプリを csrf() / requireUser より前にマウント
-//    v1App 内部で未認証ルート → requireAppToken → 認証済みルート → 404 を完結させる
-app.route("/api/v1", v1App);
-
-// 3. 既存の Web 用 API（skipV1 で /api/v1 からの fallthrough を二重防止）
-app.use("/api/*", skipV1(csrf()));
-app.get("/api/health", (c) => c.json({ ok: true }));
-app.route("/api", authRoutes);
-app.use("/api/*", skipV1(requireUser));
-app.route("/api", meRoutes);
-app.route("/api", userRoutes);
-app.route("/api", movieRoutes);
-app.route("/api", checkinRoutes);
-```
+1. Worker に入ったリクエストに HTTPS を適用する。ローカル開発ホストの HTTP は許可する。
+2. `/.well-known/*` に `secureHeaders()` を適用し、アプリ連携ルートを登録する。
+3. `/api/*` に `secureHeaders()`、`Cache-Control: no-store`、64 KiB のボディ上限を適用する。Web と v1 が共有する。
+4. v1 アプリをマウントし、v1 内で公開ルート、Bearer 認証、認証済みルート、404 の順に処理する。
+5. Web ルートを登録する。Web の `csrf()` と `requireUser` は `skipV1` で v1 を除外する。
+6. 画面へのリクエストを `ASSETS` に渡す。未定義の API とアプリ連携パスは JSON を返す。
 
 **重要な設計・実装上の注意点**:
 - **`/api/v1` と `/api/v1/` と未定義パスの扱い**:
@@ -289,7 +258,7 @@ app.route("/api", checkinRoutes);
   - 注意: Hono の `app.route("/api/v1", v1App)` で `/api/v1`（末尾スラッシュなし）のリクエストが `v1App` 内の `use("*")` / `all("*")` に到達することをテストで必ず検証すること。
 - **CSRF**: v1 は Cookie を使わず Bearer トークン（ブラウザが自動付与しない）のみのため CSRF 対策不要。`skipV1(csrf())` により別オリジンの `Origin` ヘッダーが付いた JSON POST でも v1 では弾かれない。
 - **CORS**: ネイティブアプリ前提のため追加しない。
-- **エラーハンドリング**: `v1App` 内でスローされた `ApiError` や `HTTPException` は `app.onError`（および `v1App` 単独呼び出しにも耐える場合は共通のエラーハンドラ）で `{ error, code }` の JSON に変換する。
+- **エラーハンドリング**: `v1App` 内でスローされた `ApiError` や `HTTPException` は `{ error, code }` 形式の JSON に変換する。D1 クエリエラーのログにはエラー種別と原因を記録する。
 - **レート制限**: 新規バインディングは作らず既存 2 バインディングを利用する。
   - **認証系 POST**（`/api/v1/auth/register/options`, `/register/verify`, `/login/options`, `/login/verify`）: `AUTH_RATE_LIMITER` をキー `auth:v1:<IP>` で適用（Web の `auth:<IP>` と別枠、上限は同じ 10 回 / 60 秒）。
   - **書き込み・OGP 取得系**（`PATCH /me`, `DELETE /me`, `POST /me/passkeys/options`, `POST /me/passkeys/verify`, `PATCH /me/passkeys/{id}`, `DELETE /me/passkeys/{id}`, `POST /movies/preview`, `POST /checkins`, `PATCH /checkins/{id}`, `DELETE /checkins/{id}`, `POST /checkins/{id}/reactions`, `DELETE /checkins/{id}/reactions/{emoji}`）: `WRITE_RATE_LIMITER` をキー `write:<userId>` で適用（Web と合算で 30 回 / 60 秒）。`GET` 系とログアウト（`DELETE /auth/session`）は対象外。
@@ -310,7 +279,7 @@ app.route("/api", checkinRoutes);
     - v1 の許可 `origins` は `["https://<WEBAUTHN_RP_ID>", ...androidOrigins]` とする。
   - **未設定時**:
     - Web と同じくリクエスト URL から決める（`rpID = url.hostname`、`origins = [url.origin, ...androidOrigins]`）。これによりローカル開発（`http://localhost:5173`）やテスト（`http://localhost`）が追加設定なしで動作する。
-- **Web の `/api/*`** は引き続きリクエスト先ホスト名・オリジンから決める（`preview_urls: true` の Preview URL で Web がそのまま動くようにするため）。
+- **Web の `/api/*`** は引き続きリクエスト先ホスト名・オリジンから決める（ローカル開発と公開 URL を同じコードで扱うため）。
 - 本番で `WEBAUTHN_RP_ID` を Web 本番ドメイン（例: `cinehako.<サブドメイン>.workers.dev`）と揃えることで、**Web で作成したパスキーをアプリでも、アプリで作成したパスキーを Web でもそのまま使える**。
 
 #### 外部仕様の公式原文確認結果（RP ID・PSL・Related Origin Requests）
@@ -434,10 +403,10 @@ app.route("/api", checkinRoutes);
 ### 3.4 `wrangler.jsonc` と環境変数・配信設定
 
 - **`wrangler.jsonc` の変更**:
-  - `assets.run_worker_first` を `["/api/*"]` から **`["/api/*", "/.well-known/*"]`** へ変更する。
-  - 変更しないと Static Assets の `not_found_handling: "single-page-application"` により SPA の `index.html` が `200 text/html` で返ってしまい、iOS / Android の検証に失敗する。
+  - `assets.run_worker_first` は `["/*", "!/assets/*", "!/theme-init.js", "!/favicon.svg"]`。API と `/.well-known/*` は Worker が直接処理し、画面は `ASSETS` バインディングで配信する。
+  - `preview_urls` は `false` とし、アプリの配信先には公開 HTTPS URL を使う。
 - **`src/server/routes/well-known.ts`（新規）**:
-  - `/api/*` 配下ではないため、`secureHeaders`・`csrf()`・`Cache-Control: no-store`・`requireUser` の対象外となる。
+  - `secureHeaders()` を適用し、認証なしで配信する。公開 URL の HTTP GET・HEAD は HTTPS に `301` で転送する。
   - 正常時（`200`）は `Cache-Control: public, max-age=300` と `Content-Type: application/json; charset=utf-8` を付与する。
   - 未設定時は `404` JSON（`{ error: "見つかりませんでした", code: "not_found" }`）を返す。
 - **環境変数（4 種）の運用**:
@@ -558,6 +527,7 @@ export function finishAuthentication(
 
 - `storeChallenge` / `consumeChallenge` から Cookie 操作を削除し、`storeChallenge` は `challengeId`（`crypto.randomUUID()`）を返す。`consumeChallenge(db, id, kind)`（および `finishRegistration` / `finishAuthentication`）の `challengeId` の型は `string` とし、不存在・`kind` 不一致・期限切れのときに `400 challenge_expired` を投げる（v1 で `challengeId` が欠落している場合はルート側の入力検証で `400 invalid_request` となる。Web 側は `takeChallengeCookie` が `cl_challenge` Cookie の欠落時に従来どおり `400 challenge_expired` を投げる）。
 - `verifyRegistrationResponse` / `verifyAuthenticationResponse` には `expectedRPID: rp.rpID`、`expectedOrigin: rp.origins` を渡す。
+- 新規登録とパスキー追加は `userVerification: "required"` とし、検証でも `requireUserVerification: true` を指定する。ログインは `preferred` とし、本人確認なしで認証が成立した場合はユーザー ID をログに記録する。
 - 既存の `registrationResponseSchema`、`authenticationResponseSchema`（`credentialResponseSchema` ベース、`clientExtensionResults` は省略可で既定 `{}`）、`defaultPasskeyName`、`assertRegistrationCode` は引き続き `lib/webauthn.ts` からエクスポートして Web・v1 で共有する。
 - Web 側専用の `relyingParty`（リクエスト URL から `{ rpID: url.hostname, origins: url.origin }` を返す）および `cl_challenge` Cookie の読み書き（`setChallengeCookie` / `takeChallengeCookie` 等）は Web 側ルート（または Web 用ヘルパー）に配置し、既存 Web の挙動（`path: "/api"`, `httpOnly: true`, `sameSite: "Strict"`, `maxAge: 300`, `deleteCookie`）を完全に維持する。
 
@@ -638,6 +608,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 
 ### 6.1 共通規約
 
+- **通信とボディ上限**: 公開 URL の API リクエストは HTTPS を使用する。HTTP は `403 https_required`、64 KiB を超えるボディは `413 payload_too_large` を返す。いずれも Worker の共通処理で返す。
 - **データ型**:
   - 日時: ISO 8601 UTC 文字列（`.toISOString()`）
   - 日付（`watchedOn`）: `YYYY-MM-DD` 文字列（基準タイムゾーンは JST、`1900-01-01`〜今日 JST）
@@ -651,14 +622,16 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 | `unauthenticated` | 401 | Bearer トークン欠落・形式不正・不存在・失効済み・期限切れ |
 | `invalid_request` | 400 | リクエストボディ・クエリ・パスパラメータ・カーソルの検証エラー（`challengeId` など必須項目の欠落や不正 JSON を含む）、鑑賞日範囲外 |
 | `challenge_expired` | 400 | `challengeId` が送られたうえでの不存在・期限切れ（5 分超過）・再利用・`kind` 不一致（`challengeId` の欠落は `400 invalid_request`） |
-| `registration_failed` | 400 | パスキー登録の署名・オリジン・RP ID 検証失敗、またはチャレンジ種別（新規登録 vs パスキー追加）の不整合 |
+| `registration_failed` | 400 | パスキー登録時の本人確認、署名・オリジン・RP ID 検証の失敗、またはチャレンジ種別の不整合 |
 | `authentication_failed` | 401 | パスキー認証の署名・オリジン・RP ID 検証失敗 |
 | `unknown_passkey` | 401 | 未登録のパスキー ID でログイン試行 |
 | `unknown_user` | 401 | パスキーに紐づくユーザーが存在しない |
-| `invalid_registration_code` | 403 | `REGISTRATION_CODE` 設定時の招待コード不一致・未指定 |
+| `invalid_registration_code` | 403 | 招待コードの不一致・未指定、または新規登録を受け付けていない |
+| `https_required` | 403 | 公開 URL に HTTP で接続した |
 | `forbidden` | 403 | 他人のチェックインに対する編集・削除 |
 | `not_found` | 404 | ユーザー・チェックイン・パスキー・未定義 `/api/v1/*` パスが見つからない |
 | `last_passkey` | 409 | 最後の 1 つのパスキーを削除しようとした |
+| `payload_too_large` | 413 | リクエストボディが 64 KiB を超えた |
 | `ogp_failed` | 422 | 映画.com の OGP 取得に失敗（キャッシュも無い場合） |
 | `rate_limited` | 429 | レート制限超過（`AUTH_RATE_LIMITER` / `WRITE_RATE_LIMITER`） |
 
@@ -780,14 +753,15 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 
 ##### 1. `GET /api/v1/auth/config`
 - 認証: 不要
-- レスポンス (`200 OK`): `{ "registrationCodeRequired": boolean }`（`Boolean(c.env.REGISTRATION_CODE)`。招待コードの値は返さない）
+- レスポンス (`200 OK`): `{ "registrationCodeRequired": boolean }`。`REGISTRATION_CODE` が未設定かつ `REGISTRATION_OPEN` が文字列 `true` の場合のみ `false`。招待コードの値は返さない。
 
 ##### 2. `POST /api/v1/auth/register/options`
 - 認証: 不要 / レート制限: `AUTH_RATE_LIMITER` (`auth:v1:<IP>`)
 - リクエストボディ:
   - `displayName`: `displayNameSchema`（trim、1〜40 文字）
   - `registrationCode`: `string`（任意、最大 200 文字）
-- 処理: `assertRegistrationCode(c.env.REGISTRATION_CODE, input.registrationCode)` → `startRegistration(db, resolveAppRelyingParty(c), { userId: crypto.randomUUID(), userName: input.displayName, displayName: input.displayName })`
+- 招待コードを設定している場合は一致を求める。未設定の場合は `REGISTRATION_OPEN=true` のときだけ登録を受け付ける。
+- 処理は `assertRegistrationCode(c.env, input.registrationCode)` で登録条件を確認してから `startRegistration` を呼ぶ。
 - レスポンス (`200 OK`): `{ "challengeId": string, "options": object }`（`options` は SimpleWebAuthn の `PublicKeyCredentialCreationOptionsJSON` そのまま）
 - エラー: `400 invalid_request`, `403 invalid_registration_code`, `429 rate_limited`
 
@@ -933,6 +907,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 - 認証: Bearer 必須 / レート制限: `WRITE_RATE_LIMITER` (`write:<userId>`)
 - リクエストボディ: `{ "url": movieUrlSchema }`（https・`eiga.com` 配下のみ、ポート・認証情報不可、クエリ・ハッシュ除去）
 - 処理: `getOrFetchMovie(db, url, c.env.MOVIE_CACHE_TTL_SECONDS)`
+- OGP の取得はリダイレクト込みで最大 8 秒とし、応答の先頭 1 MiB を解析する。`imageUrl` は `eiga.com`・そのサブドメイン・`eiga.k-img.com` の HTTPS URL を採用し、該当する画像が無ければ `null` を返す。
 - レスポンス (`200 OK`): `Movie`（`{ id, url, title, imageUrl, description }`）
 - エラー: `400 invalid_request`, `401 unauthenticated`, `422 ogp_failed`, `429 rate_limited`
 
@@ -1058,7 +1033,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
   - `getV1OpenApiDocument()` を呼び、`JSON.stringify(doc, null, 2) + "\n"` で `docs/api/openapi.json` へ書き出す（親ディレクトリ `docs/api/` が無ければ自動作成）。
   - `tsconfig.json` の `include` に `"scripts/generate-openapi.ts"` を追加し、`npm run typecheck` の型検査対象に含める。
 - `src/server/v1/openapi.test.ts`:
-  - workerd（`@cloudflare/vitest-pool-workers`）環境で安定動作させるため、`docs/api/openapi.json` を静的 JSON import し、`JSON.parse(JSON.stringify(getV1OpenApiDocument()))` との完全一致を検証する（CI の `npm test` で自動実行）。
+  - workerd（`@cloudflare/vitest-plugin`）環境で `docs/api/openapi.json` を静的 JSON import し、`JSON.parse(JSON.stringify(getV1OpenApiDocument()))` との完全一致を検証する（CI の `npm test` で自動実行）。
   - あわせて上記 7.2 の Swift / Kotlin 生成向け形状ルール（`nullable` 配置、名前付き enum、`allOf` 制約）を全ノード再帰検査する。
 
 ---
@@ -1101,7 +1076,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 - `src/server/routes/me.ts`（service 呼び出しの薄い形、挙動不変）
 - `src/server/routes/checkins.ts`（service 呼び出しの薄い形、挙動不変）
 - `src/server/services/checkins.ts`（作成・編集・削除・リアクション追加/削除を抽出）
-- `wrangler.jsonc`（`assets.run_worker_first` に `"/.well-known/*"` 追加）
+- `wrangler.jsonc`（`assets.run_worker_first` で API とアプリ連携ファイルを Worker へ転送）
 - `package.json` / `package-lock.json`（`@hono/zod-openapi`、`tsx`、`openapi:generate`）
 - `tsconfig.json`（`include` に `scripts/generate-openapi.ts` を追加）
 - `test/setup.ts`（4 環境変数の型追加）
@@ -1133,6 +1108,7 @@ export function resolveAppRelyingParty(c: Context<Env>): { rpID: string; origins
 - `kind` 違い（`authentication` チャレンジを `register/verify` へ渡す等）および新規登録/パスキー追加の取り違えの拒否
 - 未登録パスキーで `401 unknown_passkey`
 - 招待コード（`REGISTRATION_CODE`）設定時の不一致/未指定 `403 invalid_registration_code`、一致で `200`
+- 招待コード未設定時は、`REGISTRATION_OPEN=true` で登録可、未指定で `403 invalid_registration_code`
 - 認証系レート制限が Web の `auth:<IP>` と別枠（`auth:v1:<IP>`）でカウントされること（テスト間の IP 衝突を避けるため専用サブネット IP を使用）
 - DB（`app_tokens`）には平文ではなく SHA-256 ハッシュのみ保存されること、トークンが `cat_` プレフィックス付きであること
 - `DELETE /api/v1/auth/session` で有効なトークンは `204` で失効すること、期限切れトークンや無効トークンで `DELETE /api/v1/auth/session` および保護 API を呼ぶと `401 unauthenticated`（`WWW-Authenticate: Bearer` 付き）になること

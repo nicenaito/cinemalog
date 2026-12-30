@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+z.config({ jitless: true });
+
 /** 映画.com の作品 URL。https・eiga.com 配下のみ許可し、クエリとハッシュは除去する(SSRF 対策)。 */
 export const movieUrlSchema = z
   .string()
