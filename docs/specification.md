@@ -23,6 +23,7 @@
 | DB | Cloudflare D1 + Drizzle ORM。マイグレーションは `migrations/`(drizzle-kit で生成、wrangler で適用) |
 | 認証 | パスキー(`@simplewebauthn/server` / `browser`)+ Web は D1 の自前セッション(Cookie)、アプリは D1 のアプリトークン(Bearer) |
 | テスト | Vitest + `@cloudflare/vitest-plugin`(workerd + ローカル D1) |
+| E2E | Playwright + Chromium(本番ビルドのローカルプレビュー、仮想パスキー、一時ローカル D1) |
 
 ## 3. 機能
 

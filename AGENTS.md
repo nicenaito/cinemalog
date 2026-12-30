@@ -208,7 +208,8 @@ authority, and continue independent in-scope work while waiting.
 npm run dev               # Worker + SPA の開発サーバー
 npm run build             # 本番ビルド
 npm run typecheck         # tsc --noEmit
-npm test                  # サーバーのテスト(vitest + @cloudflare/vitest-pool-workers、ローカル D1)
+npm test                  # サーバーのテスト(vitest + @cloudflare/vitest-plugin、ローカル D1)
+npm run test:e2e           # ブラウザー E2E(Playwright + Chromium、一時ローカル D1)
 npm run db:generate       # Drizzle のマイグレーション生成
 npm run db:migrate:local  # ローカル D1 へのマイグレーション適用
 npm run db:migrate:remote # 本番 D1 へのマイグレーション適用(本番操作。release-manager のみ)
