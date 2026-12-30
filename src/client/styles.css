@@ -144,6 +144,7 @@ html:has([data-app-header]) {
 
 @media (width < 40rem) {
   html:has([data-bottom-tab-bar]) {
+    --bottom-tab-bar-height: 4rem;
     scroll-padding-bottom: calc(5.5rem + env(safe-area-inset-bottom));
   }
 }
