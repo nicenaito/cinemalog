@@ -1,6 +1,6 @@
 import { and, eq, gt, isNull, lte, or } from "drizzle-orm";
 import type { Database } from "../db";
-import { appTokens, authChallenges, passkeys, users } from "../db/schema";
+import { appTokens, authChallenges, passkeys, sessions, users } from "../db/schema";
 import type { AuthUser } from "../middleware/require-user";
 import { hashToken, randomToken } from "../lib/session";
 import type { finishRegistration } from "../lib/webauthn";
@@ -78,4 +78,13 @@ export async function authenticateAppToken(db: Database, token: string): Promise
 
 export async function revokeAppToken(db: Database, token: string) {
   await db.delete(appTokens).where(eq(appTokens.tokenHash, await hashToken(token)));
+}
+
+export async function revokeAllSessions(db: Database, userId: string): Promise<void> {
+  await db.batch([
+    db.delete(sessions).where(eq(sessions.userId, userId)),
+    db.delete(appTokens).where(eq(appTokens.userId, userId)),
+    db.delete(authChallenges).where(eq(authChallenges.userId, userId)),
+  ]);
+  console.log(JSON.stringify({ event: "all_sessions_revoked", userId }));
 }
