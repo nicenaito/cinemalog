@@ -76,17 +76,21 @@ herdr pane close <pane_id>
 ## 6. 役割ごとのモデル指定
 
 モデル引数は `agent start` の `--` より後へ渡す。グローバル設定は変更しない。
-Codex は Sol 系、Antigravity は Gemini の Neon 系の最新版を使う。下記のモデル名は
-2026-11-29 時点のもの。最新版の確かめ方は `MODEL_SELECTION.md` を参照。
-design-agent の通常運用は Claude Code の Sonnet 5.5(`model: sonnet`)であり、
+Codex は通常 Sol 系(難解なデバッグ・L 規模の高リスク実装・`sol` で詰まったときの切替・視覚監査は Astra 系)、Antigravity は Gemini の Neon 系の最新版を使う。下記のモデル名は
+2027-01-01 時点のもの。最新版の確かめ方は `MODEL_SELECTION.md` を参照。
+design-agent の通常運用は Claude Code の Sonnet 5.6(`model: sonnet`)であり、
 Codex で動かすのは視覚面の監査で画像入力が必要な場合に限る。
 
 ### Codex(実装・implementer-agent / design-agent の切替先)
 
 ```bash
-# 通常の実装、または画像入力が必要な UI/UX 設計
+# 通常の実装・テスト作成・コード調査
 herdr agent start <name> --kind codex --pane <pane_id> --timeout 60000 -- \
   -m gpt-6.2-sol -c model_reasoning_effort=high
+
+# 難解なデバッグ・L 規模の高リスク実装・sol で詰まったときの切替・画像入力が必要な UI/UX 視覚監査
+herdr agent start <name> --kind codex --pane <pane_id> --timeout 60000 -- \
+  -m gpt-6.3-astra -c model_reasoning_effort=high
 
 # 軽微な修正・機械的な一括編集
 herdr agent start <name> --kind codex --pane <pane_id> --timeout 60000 -- \
@@ -112,7 +116,7 @@ herdr agent start <name> --kind agy --pane <pane_id> --timeout 60000 -- \
   --model gemini-4-neon-xhigh
 ```
 
-reviewer-agent の通常運用は Claude Code の Sonnet 5.5(`model: sonnet`)であり、
+reviewer-agent の通常運用は Claude Code の Sonnet 5.6(`model: sonnet`)であり、
 Antigravity は quota 制約時のフォールバックとして使う。
 
 ## 7. この版で確認したヘルプ

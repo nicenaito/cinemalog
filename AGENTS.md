@@ -45,8 +45,8 @@ API(`/api/*`)と SPA 配信を兼ねる。セキュリティ境界は API 層の
 
 | 役割 | 担当 |
 |---|---|
-| 全体統括(方針判断・段取り・委任・進捗管理・ユーザーとの窓口・小さな作業) | Opus 5.5(Claude Code のメインセッション) |
-| 設計判断・最終レビュー・git commit・本番デプロイ | Sonnet 5.5(Claude Code サブエージェント: `architect` / `release-manager`) |
+| 全体統括(方針判断・段取り・委任・進捗管理・ユーザーとの窓口・小さな作業) | Opus 5.6(Claude Code のメインセッション) |
+| 設計判断・最終レビュー・git commit・本番デプロイ | Sonnet 5.6(Claude Code サブエージェント: `architect` / `release-manager`) |
 | 実装・テストコード作成・コード調査/デバッグ・機械的な一括編集 | Codex(herdr 経由。手順は `docs/agent-ops/herdr-agent-ops.md`) |
 | 設計書を含むドキュメント作成・Web 調査・動作確認/E2E 的検証・機能開発の事前レビュー | Antigravity(herdr 経由: CLI `agy`) |
 
@@ -85,7 +85,7 @@ API(`/api/*`)と SPA 配信を兼ねる。セキュリティ境界は API 層の
 テスト・コマンドで再現、原因特定)も担当する。ユニット/統合テストのコードは
 実装と同じタスク内で作成する。決定済み内容を反映するだけの文書・設定の一括編集
 (複数ファイルにまたがる機械的な編集)は effort を下げて
-(`model_reasoning_effort=low`)行う。Codex は Sol 系の最新版、Antigravity は
+(`model_reasoning_effort=low`)行う。Codex は通常 Sol 系(難解なデバッグ・L 規模の高リスク実装・`sol` で詰まったときは Astra 系)の最新版、Antigravity は
 Gemini の Neon 系の最新版を使う。
 
 **Antigravity(ドキュメント作成・調査・検証)**: Sonnet(`architect`)が決めた設計を設計書として
@@ -176,9 +176,9 @@ implemented it) has produced a `PASS` or `CONDITIONAL PASS` in
 
 | 役割 | 第1案(通常) | 切替・代替 |
 |---|---|---|
-| design-agent | Claude Code の design-agent サブエージェント / Sonnet 5.5(`model: sonnet`) | 画面の視覚的な評価が中心の監査では Codex CLI / Sol 系の最新版(`gpt-6.2-sol`), `model_reasoning_effort=high`(`-i` / `--image` で画像入力) |
+| design-agent | Claude Code の design-agent サブエージェント / Sonnet 5.6(`model: sonnet`) | 画面の視覚的な評価が中心の監査では Codex CLI / Astra 系の最新版(`gpt-6.3-astra`), `model_reasoning_effort=high`(`-i` / `--image` で画像入力) |
 | implementer-agent | Codex CLI / Sol 系の最新版(`gpt-6.2-sol`), `model_reasoning_effort=high` | 軽微な修正のみ effort low。design とは必ず別セッションで実行 |
-| reviewer-agent | Claude Code の reviewer-agent サブエージェント / Sonnet 5.5(`model: sonnet`)。メインセッション・design-agent とは別コンテキストで実行 | Claude quota が厳しい場合は Antigravity / Neon 系の最新版(`gemini-4-neon-high`) |
+| reviewer-agent | Claude Code の reviewer-agent サブエージェント / Sonnet 5.6(`model: sonnet`)。メインセッション・design-agent とは別コンテキストで実行 | Claude quota が厳しい場合は Antigravity / Neon 系の最新版(`gemini-4-neon-high`) |
 
 design-agent の成果物(`UX_AUDIT.md` / `IMPLEMENTATION_SPEC.md` など)は役割定義
 どおり design-agent 自身が書く。reviewer は実装担当の Codex とは異なるベンダー・
