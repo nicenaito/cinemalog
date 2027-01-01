@@ -45,8 +45,8 @@ API(`/api/*`)と SPA 配信を兼ねる。セキュリティ境界は API 層の
 
 | 役割 | 担当 |
 |---|---|
-| 全体統括(方針判断・段取り・委任・進捗管理・ユーザーとの窓口・小さな作業) | Opus 5.5(Claude Code のメインセッション) |
-| 設計判断・最終レビュー・git commit・本番デプロイ | Sonnet 5.5(Claude Code サブエージェント: `architect` / `release-manager`) |
+| 全体統括(方針判断・段取り・委任・進捗管理・ユーザーとの窓口・小さな作業) | Opus 5.6(Claude Code のメインセッション) |
+| 設計判断・最終レビュー・git commit・本番デプロイ | Sonnet 5.6(Claude Code サブエージェント: `architect` / `release-manager`) |
 | 実装・テストコード作成・コード調査/デバッグ・機械的な一括編集 | Codex(herdr 経由。手順は `docs/agent-ops/herdr-agent-ops.md`) |
 | 設計書を含むドキュメント作成・Web 調査・動作確認/E2E 的検証・機能開発の事前レビュー | Antigravity(herdr 経由: CLI `agy`) |
 
@@ -71,7 +71,9 @@ API(`/api/*`)と SPA 配信を兼ねる。セキュリティ境界は API 層の
 サブエージェントとして Opus が起動する。役割ごとに別コンテキストで動かす。
 - `architect`(`.claude/agents/architect.md`): 機能・画面・データ構造・API などの
   設計判断。要件と現状のコードを読み、方式・変更範囲・受け入れ条件・リスクを決めて
-  Opus に返す。設計書への清書は Antigravity が行う。アプリのコードは編集しない
+  Opus に返す。設計書への清書は Antigravity が行う。アプリのコードは編集しない。
+  認証・セキュリティ・DB スキーマ変更などの高リスク設計では、Opus が設計判断に
+  直接関与するか、判断前に Antigravity の一次調査を先行させる
 - `release-manager`(`.claude/agents/release-manager.md`): 最終レビュー → git commit
   (→ push)→ 本番デプロイ。設計を決めた `architect` とも実装者とも別コンテキストで、
   差分・テスト結果・Antigravity の事前レビューを確認し、判定(合格 / 差し戻し)を
@@ -83,7 +85,7 @@ API(`/api/*`)と SPA 配信を兼ねる。セキュリティ境界は API 層の
 テスト・コマンドで再現、原因特定)も担当する。ユニット/統合テストのコードは
 実装と同じタスク内で作成する。決定済み内容を反映するだけの文書・設定の一括編集
 (複数ファイルにまたがる機械的な編集)は effort を下げて
-(`model_reasoning_effort=low`)行う。Codex は Sol 系の最新版、Antigravity は
+(`model_reasoning_effort=low`)行う。Codex は通常 Sol 系(難解なデバッグ・L 規模の高リスク実装・`sol` で詰まったときは Astra 系)の最新版、Antigravity は
 Gemini の Neon 系の最新版を使う。
 
 **Antigravity(ドキュメント作成・調査・検証)**: Sonnet(`architect`)が決めた設計を設計書として
@@ -99,16 +101,22 @@ Antigravity に別セッションで事前レビューを行わせる。実装�
 ### 標準の流れ(機能開発)
 
 ```text
-1. Opus        要件の確認・作業の段取り(必要ならユーザーに確認)
-2. Sonnet      設計判断(architect)
-3. Antigravity 設計書にまとめる → Opus が設計判断との整合を確認
-4. Codex       実装 + テストコード作成 + 検証
-5. Antigravity 事前レビュー + 動作確認(Codex とは別セッション)
-6. Sonnet      最終レビュー → git commit / push(release-manager)
-7. Opus        本番デプロイの承認をユーザーに依頼(デプロイがある場合)
-8. Sonnet      本番デプロイ + 本番での確認(release-manager)
-9. Opus        ユーザーへ結果を報告
+1.   Opus        要件の確認・作業の段取り(必要ならユーザーに確認)
+1.5. Antigravity 外部仕様・公式ドキュメントの一次調査(外部連携・規格が絡む場合のみ、2 より前または並列)
+2.   Sonnet      設計判断(architect。高リスク設計は Opus も関与)
+3.   Antigravity 設計書にまとめる → Opus が設計判断との整合を確認
+4.   Codex       実装 + テストコード作成 + 検証
+5.   Antigravity 事前レビュー + 動作確認(Codex とは別セッション)
+6.   Sonnet      最終レビュー → git commit / push(release-manager)
+7.   Opus        本番デプロイの承認をユーザーに依頼(デプロイがある場合)
+8.   Sonnet      本番デプロイ + 本番での確認(release-manager)
+9.   Opus        ユーザーへ結果を報告
 ```
+
+**規模別の軽量ルート**: すべてを 9 ステップで回さず、変更規模に応じて省略してよい(独立レビューと `release-manager` による commit / deploy の原則は維持)。
+- **S(軽微なバグ修正・依存更新・設定変更)**: 1.5・2(`architect`)・3(設計書)を省略。Codex 実装 → Antigravity 事前レビューまたは `release-manager` のどちらか 1 回の独立レビュー → commit
+- **M(通常の機能追加・変更)**: 現行の標準フロー。設計書(3)は既存仕様書への追記で足りるなら省略可
+- **L(認証・セキュリティ・DB スキーマ変更・外部仕様連携)**: 1.5 の一次調査を含めたフルフロー(必要に応じ高リスク設計に Opus を関与させる)
 
 ### 運用ルール
 
@@ -120,7 +128,8 @@ Antigravity に別セッションで事前レビューを行わせる。実装�
 - Codex / Antigravity が承認待ちになったら、Opus が画面で内容を精査し、問題なければ
   代理承認してよい
 - 委任時は担当範囲(編集可能なファイル)を明示し、担当外の編集を禁止する。範囲外の
-  ファイル作成は承認しない。完了報告は `docs/agent-notes.md` に書かせる
+  ファイル作成は承認しない。完了報告は月別ファイル `docs/agent-notes/YYYY-MM.md` に
+  追記させる(書式と一覧は `docs/agent-notes.md`)
 - git commit / push は Sonnet(`release-manager`)が最終レビューに合格した後に
   実行する。Opus・Codex・Antigravity は commit / push をしない
 - 本番デプロイは Sonnet(`release-manager`)だけが、Opus がユーザーの承認を得た後に
@@ -167,14 +176,21 @@ implemented it) has produced a `PASS` or `CONDITIONAL PASS` in
 
 | 役割 | 第1案(通常) | 切替・代替 |
 |---|---|---|
-| design-agent | Claude Code の design-agent サブエージェント / Sonnet 5.5(`model: sonnet`) | 画面の視覚的な評価が中心の監査では Codex CLI / Sol 系の最新版(`gpt-6.2-sol`), `model_reasoning_effort=high`(`-i` / `--image` で画像入力) |
+| design-agent | Claude Code の design-agent サブエージェント / Sonnet 5.6(`model: sonnet`) | 画面の視覚的な評価が中心の監査では Codex CLI / Astra 系の最新版(`gpt-6.3-astra`), `model_reasoning_effort=high`(`-i` / `--image` で画像入力) |
 | implementer-agent | Codex CLI / Sol 系の最新版(`gpt-6.2-sol`), `model_reasoning_effort=high` | 軽微な修正のみ effort low。design とは必ず別セッションで実行 |
-| reviewer-agent | Claude Code の reviewer-agent サブエージェント / Sonnet 5.5(`model: sonnet`)。メインセッション・design-agent とは別コンテキストで実行 | Claude quota が厳しい場合は Antigravity / Neon 系の最新版(`gemini-4-neon-high`) |
+| reviewer-agent | Claude Code の reviewer-agent サブエージェント / Sonnet 5.6(`model: sonnet`)。メインセッション・design-agent とは別コンテキストで実行 | Claude quota が厳しい場合は Antigravity / Neon 系の最新版(`gemini-4-neon-high`) |
 
 design-agent の成果物(`UX_AUDIT.md` / `IMPLEMENTATION_SPEC.md` など)は役割定義
 どおり design-agent 自身が書く。reviewer は実装担当の Codex とは異なるベンダー・
 別コンテキストにすることで独立レビュー要件を満たす。選定理由は
 `docs/agent-ops/MODEL_SELECTION.md`、ワークフロー全体は `docs/design/README.md`。
+
+**`release-manager` との合流ルール**: UI/UX 改善ループで `reviewer-agent` が
+`docs/design/REVIEW_REPORT.md` に `PASS` または `CONDITIONAL PASS` を出した変更を
+commit / deploy する場合、Antigravity の事前レビューを重ねて行う必要はない。
+`release-manager` は UI 品質の再レビューを省略し、`REVIEW_REPORT.md` の判定・
+差分・テスト結果・運用ルールの確認と commit / deploy に集中する(UI 以外の
+バックエンド変更を含む場合は通常どおり最終レビューを行う)。
 
 This routing section does not replace or override the feature-development
 role table above (Opus / Sonnet / Codex / Antigravity).
