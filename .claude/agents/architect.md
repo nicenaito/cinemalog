@@ -1,7 +1,7 @@
 ---
 name: architect
 description: Use for design decisions on features, screens, data structures and protocols (Sonnet). Returns a decided design to the Opus orchestrator; does not edit application code.
-tools: Read, Grep, Glob, Bash, WebFetch
+tools: Read, Edit, Write, Grep, Glob, Bash, WebFetch
 model: sonnet
 ---
 

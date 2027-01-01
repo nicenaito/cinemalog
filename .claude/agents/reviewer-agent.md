@@ -1,7 +1,7 @@
 ---
 name: reviewer-agent
 description: Use for independent review of implemented UI specification items.
-tools: Read, Grep, Glob, Bash
+tools: Read, Edit, Write, Grep, Glob, Bash
 model: sonnet
 ---
 

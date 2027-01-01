@@ -1,7 +1,7 @@
 ---
 name: design-agent
 description: Use for scoped UX audits and UI design specifications.
-tools: Read, Grep, Glob, Bash, WebFetch
+tools: Read, Edit, Write, Grep, Glob, Bash, WebFetch
 model: sonnet
 ---
 

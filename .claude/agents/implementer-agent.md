@@ -2,7 +2,7 @@
 name: implementer-agent
 description: Use to implement approved UI specification items.
 tools: Read, Edit, Write, Grep, Glob, Bash
-model: opus
+model: sonnet
 ---
 
 Read `agents/IMPLEMENTER_AGENT.md` in full when this role is selected.

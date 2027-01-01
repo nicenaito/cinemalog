@@ -71,7 +71,9 @@ API(`/api/*`)と SPA 配信を兼ねる。セキュリティ境界は API 層の
 サブエージェントとして Opus が起動する。役割ごとに別コンテキストで動かす。
 - `architect`(`.claude/agents/architect.md`): 機能・画面・データ構造・API などの
   設計判断。要件と現状のコードを読み、方式・変更範囲・受け入れ条件・リスクを決めて
-  Opus に返す。設計書への清書は Antigravity が行う。アプリのコードは編集しない
+  Opus に返す。設計書への清書は Antigravity が行う。アプリのコードは編集しない。
+  認証・セキュリティ・DB スキーマ変更などの高リスク設計では、Opus が設計判断に
+  直接関与するか、判断前に Antigravity の一次調査を先行させる
 - `release-manager`(`.claude/agents/release-manager.md`): 最終レビュー → git commit
   (→ push)→ 本番デプロイ。設計を決めた `architect` とも実装者とも別コンテキストで、
   差分・テスト結果・Antigravity の事前レビューを確認し、判定(合格 / 差し戻し)を
@@ -99,16 +101,22 @@ Antigravity に別セッションで事前レビューを行わせる。実装�
 ### 標準の流れ(機能開発)
 
 ```text
-1. Opus        要件の確認・作業の段取り(必要ならユーザーに確認)
-2. Sonnet      設計判断(architect)
-3. Antigravity 設計書にまとめる → Opus が設計判断との整合を確認
-4. Codex       実装 + テストコード作成 + 検証
-5. Antigravity 事前レビュー + 動作確認(Codex とは別セッション)
-6. Sonnet      最終レビュー → git commit / push(release-manager)
-7. Opus        本番デプロイの承認をユーザーに依頼(デプロイがある場合)
-8. Sonnet      本番デプロイ + 本番での確認(release-manager)
-9. Opus        ユーザーへ結果を報告
+1.   Opus        要件の確認・作業の段取り(必要ならユーザーに確認)
+1.5. Antigravity 外部仕様・公式ドキュメントの一次調査(外部連携・規格が絡む場合のみ、2 より前または並列)
+2.   Sonnet      設計判断(architect。高リスク設計は Opus も関与)
+3.   Antigravity 設計書にまとめる → Opus が設計判断との整合を確認
+4.   Codex       実装 + テストコード作成 + 検証
+5.   Antigravity 事前レビュー + 動作確認(Codex とは別セッション)
+6.   Sonnet      最終レビュー → git commit / push(release-manager)
+7.   Opus        本番デプロイの承認をユーザーに依頼(デプロイがある場合)
+8.   Sonnet      本番デプロイ + 本番での確認(release-manager)
+9.   Opus        ユーザーへ結果を報告
 ```
+
+**規模別の軽量ルート**: すべてを 9 ステップで回さず、変更規模に応じて省略してよい(独立レビューと `release-manager` による commit / deploy の原則は維持)。
+- **S(軽微なバグ修正・依存更新・設定変更)**: 1.5・2(`architect`)・3(設計書)を省略。Codex 実装 → Antigravity 事前レビューまたは `release-manager` のどちらか 1 回の独立レビュー → commit
+- **M(通常の機能追加・変更)**: 現行の標準フロー。設計書(3)は既存仕様書への追記で足りるなら省略可
+- **L(認証・セキュリティ・DB スキーマ変更・外部仕様連携)**: 1.5 の一次調査を含めたフルフロー(必要に応じ高リスク設計に Opus を関与させる)
 
 ### 運用ルール
 
@@ -120,7 +128,8 @@ Antigravity に別セッションで事前レビューを行わせる。実装�
 - Codex / Antigravity が承認待ちになったら、Opus が画面で内容を精査し、問題なければ
   代理承認してよい
 - 委任時は担当範囲(編集可能なファイル)を明示し、担当外の編集を禁止する。範囲外の
-  ファイル作成は承認しない。完了報告は `docs/agent-notes.md` に書かせる
+  ファイル作成は承認しない。完了報告は月別ファイル `docs/agent-notes/YYYY-MM.md` に
+  追記させる(書式と一覧は `docs/agent-notes.md`)
 - git commit / push は Sonnet(`release-manager`)が最終レビューに合格した後に
   実行する。Opus・Codex・Antigravity は commit / push をしない
 - 本番デプロイは Sonnet(`release-manager`)だけが、Opus がユーザーの承認を得た後に
@@ -175,6 +184,13 @@ design-agent の成果物(`UX_AUDIT.md` / `IMPLEMENTATION_SPEC.md` など)は役
 どおり design-agent 自身が書く。reviewer は実装担当の Codex とは異なるベンダー・
 別コンテキストにすることで独立レビュー要件を満たす。選定理由は
 `docs/agent-ops/MODEL_SELECTION.md`、ワークフロー全体は `docs/design/README.md`。
+
+**`release-manager` との合流ルール**: UI/UX 改善ループで `reviewer-agent` が
+`docs/design/REVIEW_REPORT.md` に `PASS` または `CONDITIONAL PASS` を出した変更を
+commit / deploy する場合、Antigravity の事前レビューを重ねて行う必要はない。
+`release-manager` は UI 品質の再レビューを省略し、`REVIEW_REPORT.md` の判定・
+差分・テスト結果・運用ルールの確認と commit / deploy に集中する(UI 以外の
+バックエンド変更を含む場合は通常どおり最終レビューを行う)。
 
 This routing section does not replace or override the feature-development
 role table above (Opus / Sonnet / Codex / Antigravity).

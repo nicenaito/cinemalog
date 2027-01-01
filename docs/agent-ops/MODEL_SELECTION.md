@@ -27,7 +27,7 @@ Codex と Antigravity のモデル名は、新しい版が出ると変わる。�
 
 | ツール | 起動方法 | 使うモデル |
 |---|---|---|
-| Claude Code | メインセッション(Opus 5.5 `opus`)/ `.claude/agents/*` サブエージェント(`architect` / `release-manager` / `design-agent` / `reviewer-agent` は Sonnet 5.5 `sonnet`) | Opus 5.5 / Sonnet 5.5 |
+| Claude Code | メインセッション(Opus 5.5 `opus`)/ `.claude/agents/*` サブエージェント(`architect` / `release-manager` / `design-agent` / `implementer-agent` / `reviewer-agent` は Sonnet 5.5 `sonnet`) | Opus 5.5 / Sonnet 5.5 |
 | OpenAI Codex CLI | herdr 経由(`--kind codex`) | `gpt-6.2-sol`(effort は `-c model_reasoning_effort=` で指定) |
 | Google Antigravity | herdr 経由(`--kind agy`) | `gemini-4-neon-high`(effort はモデル名の末尾で指定: low / medium / high / xhigh) |
 | herdr | 0.9.5 | — |
@@ -48,7 +48,7 @@ Codex と Antigravity のモデル名は、新しい版が出ると変わる。�
 | 役割 | 第1案 | 切替・代替 |
 |---|---|---|
 | design-agent | Claude Code / Sonnet 5.5 | 画像入力が必要な視覚監査は Codex / `gpt-6.2-sol`, effort high(`-i` / `--image`) |
-| implementer-agent | Codex / `gpt-6.2-sol`, effort high | 軽微な修正は effort low |
+| implementer-agent | Codex / `gpt-6.2-sol`, effort high | 軽微な修正は effort low。Claude Code 側で実行する場合のアダプターは Sonnet 5.5(Opus 枠を実装に消費しないため) |
 | reviewer-agent | Claude Code / Sonnet 5.5 | Claude の利用枠が厳しい場合は Antigravity / `gemini-4-neon-high`(重いレビューは `-xhigh`) |
 
 ## リスク・未確認事項
@@ -60,5 +60,6 @@ Codex と Antigravity のモデル名は、新しい版が出ると変わる。�
   必ず別コンテキストで起動し、`release-manager` には設計時の前提を鵜呑みにさせず
   差分と仕様から独立に判定させる。見落とし傾向の分離は、別ベンダーの Antigravity
   による事前レビューで補う
-- Sonnet で設計判断の品質が足りない場面が続く場合は、その設計だけ Opus に戻すかを
-  ユーザーに確認する
+- 認証・セキュリティ・DB スキーマ変更・外部仕様連携などの高リスク設計では、
+  Sonnet(`architect`)単独にせず、設計前に Antigravity の一次調査を先行させるか、
+  Opus が設計判断に直接関与する
